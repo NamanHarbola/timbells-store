@@ -9,8 +9,10 @@ import {
   LayoutDashboard, FolderHeart, Monitor, Tablet, Smartphone, Crop,
   ArrowUp, ArrowDown,
   Phone, Boxes,
-  Save, RotateCcw, Camera, KeyRound, Database, Cloud
+  Save, RotateCcw, Camera, KeyRound, Database, Cloud,
+  User, RefreshCw, AlertTriangle, MapPin
 } from 'lucide-react';
+import { CustomerAuthModal, CustomerAccountView } from './CustomerAccount.jsx';
 
 // Compatible Instagram Icon SVG (works across all lucide-react versions including v1+)
 function InstagramIcon({ className = 'w-4 h-4' }) {
@@ -170,11 +172,21 @@ const CloudSyncService = {
     return rawUrl.trim().replace(/\/+$/, '');
   },
 
-  async pushStoreToFirebase(firebaseDbUrl, payload) {
+  formatFirebaseError(status) {
+    if (status === 401 || status === 403) {
+      return `Firebase Permission Denied (${status}). Open Firebase Console → Realtime Database → Rules and set ".read": true, ".write": true.`;
+    }
+    if (status === 404) {
+      return 'Firebase Database URL not found (404). Verify your Realtime Database URL in Admin Settings.';
+    }
+    return `Firebase sync failed (HTTP ${status}). Check your Database URL & Rules.`;
+  },
+
+  async pushStoreToFirebase(firebaseDbUrl, payload, { replaceAll = false } = {}) {
     const base = this.normalizeFirebaseUrl(firebaseDbUrl);
     if (!base) return { ok: false, error: 'Missing Firebase Realtime Database URL' };
     const res = await fetch(`${base}/timbells_store.json`, {
-      method: 'PUT',
+      method: replaceAll ? 'PUT' : 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         ...payload,
@@ -182,17 +194,65 @@ const CloudSyncService = {
       })
     });
     if (!res.ok) {
-      throw new Error(`Firebase sync failed (${res.status}). Check Database Rules.`);
+      throw new Error(this.formatFirebaseError(res.status));
     }
     return { ok: true };
   },
 
   async pullStoreFromFirebase(firebaseDbUrl) {
     const base = this.normalizeFirebaseUrl(firebaseDbUrl);
-    if (!base) return null;
-    const res = await fetch(`${base}/timbells_store.json`);
-    if (!res.ok) return null;
-    return await res.json();
+    if (!base) return { ok: false, status: 0, data: null, error: 'Missing Firebase Realtime Database URL' };
+    try {
+      const res = await fetch(`${base}/timbells_store.json`, { cache: 'no-store' });
+      if (!res.ok) {
+        return { ok: false, status: res.status, data: null, error: this.formatFirebaseError(res.status) };
+      }
+      const data = await res.json();
+      return { ok: true, status: res.status, data, error: '' };
+    } catch (err) {
+      return { ok: false, status: 0, data: null, error: err?.message || 'Network error reaching Firebase' };
+    }
+  },
+
+  async pushCustomerToFirebase(firebaseDbUrl, customer) {
+    const base = this.normalizeFirebaseUrl(firebaseDbUrl);
+    if (!base || !customer?.id) return { ok: false, error: 'Missing Firebase URL or customer ID' };
+    const res = await fetch(`${base}/timbells_store/customers/${encodeURIComponent(customer.id)}.json`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(customer)
+    });
+    if (!res.ok) {
+      throw new Error(this.formatFirebaseError(res.status));
+    }
+    return { ok: true };
+  },
+
+  async appendArrayItemToFirebase(firebaseDbUrl, nodeKey, newItem, fallbackList = []) {
+    const base = this.normalizeFirebaseUrl(firebaseDbUrl);
+    if (!base) return { ok: false, error: 'Missing Firebase URL' };
+    let existing = [];
+    try {
+      const getRes = await fetch(`${base}/timbells_store/${nodeKey}.json`, { cache: 'no-store' });
+      if (getRes.ok) {
+        const parsed = await getRes.json();
+        if (Array.isArray(parsed)) existing = parsed;
+      } else {
+        existing = Array.isArray(fallbackList) ? fallbackList : [];
+      }
+    } catch {
+      existing = Array.isArray(fallbackList) ? fallbackList : [];
+    }
+    const merged = [newItem, ...existing.filter((item) => item?.id !== newItem?.id)];
+    const putRes = await fetch(`${base}/timbells_store/${nodeKey}.json`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(merged)
+    });
+    if (!putRes.ok) {
+      throw new Error(this.formatFirebaseError(putRes.status));
+    }
+    return { ok: true, data: merged };
   }
 };
 
@@ -1261,11 +1321,37 @@ export default function App() {
   const [draftConfig, setDraftConfig] = useState(INITIAL_SITE_CONFIG);
   const [mediaLibrary, setMediaLibrary] = useState([]);
   const [adminCredentials, setAdminCredentials] = useState(DEFAULT_ADMIN_CREDS);
+  const [customers, setCustomers] = useState({});
+  const [currentCustomerId, setCurrentCustomerId] = useState(null);
   const [cloudSyncStatus, setCloudSyncStatus] = useState('local');
+  const [cloudSyncError, setCloudSyncError] = useState('');
+  const skipAutoSyncRef = useRef(true);
 
   const [cart, setCart] = useState([]);
   const [wishlist, setWishlist] = useState(['prod-2', 'prod-3']);
   const [recentlyViewed, setRecentlyViewed] = useState(['prod-1', 'prod-2', 'prod-4']);
+
+  const applyCloudSnapshot = (cloudData) => {
+    if (!cloudData || typeof cloudData !== 'object') return;
+    skipAutoSyncRef.current = true;
+    if (Array.isArray(cloudData.products)) setProducts(cloudData.products);
+    if (Array.isArray(cloudData.categories)) setCategories(cloudData.categories);
+    if (Array.isArray(cloudData.orders)) setOrders(cloudData.orders);
+    if (Array.isArray(cloudData.customEnquiries)) setCustomEnquiries(cloudData.customEnquiries);
+    if (Array.isArray(cloudData.instagramPosts)) setInstagramPosts(cloudData.instagramPosts);
+    if (Array.isArray(cloudData.reviews)) setReviews(cloudData.reviews);
+    if (cloudData.customers && typeof cloudData.customers === 'object') {
+      setCustomers(cloudData.customers);
+    }
+    if (cloudData.publishedConfig) {
+      const cloudCfg = { ...INITIAL_SITE_CONFIG, ...cloudData.publishedConfig };
+      setPublishedConfig(cloudCfg);
+      setDraftConfig(cloudCfg);
+    }
+    if (cloudData.adminCredentials?.email && cloudData.adminCredentials?.password) {
+      setAdminCredentials(cloudData.adminCredentials);
+    }
+  };
 
   useEffect(() => {
     let active = true;
@@ -1282,7 +1368,9 @@ export default function App() {
         savedCart,
         savedWishlist,
         savedMedia,
-        savedAdminCreds
+        savedAdminCreds,
+        savedCustomers,
+        savedCustomerId
       ] = await Promise.all([
         StorageService.getState('products', INITIAL_PRODUCTS),
         StorageService.getState('categories', INITIAL_CATEGORIES),
@@ -1295,12 +1383,17 @@ export default function App() {
         StorageService.getState('cart', []),
         StorageService.getState('wishlist', ['prod-2', 'prod-3']),
         StorageService.getAllMedia(),
-        StorageService.getState('adminCredentials', DEFAULT_ADMIN_CREDS)
+        StorageService.getState('adminCredentials', DEFAULT_ADMIN_CREDS),
+        StorageService.getState('customers', {}),
+        StorageService.getState('currentCustomerId', null)
       ]);
 
       if (!active) return;
 
       const mergedPublished = { ...INITIAL_SITE_CONFIG, ...savedPublished };
+      if (!mergedPublished.firebaseDatabaseUrl) {
+        mergedPublished.firebaseDatabaseUrl = INITIAL_SITE_CONFIG.firebaseDatabaseUrl;
+      }
       setProducts(savedProducts);
       setCategories(savedCategories);
       setOrders(savedOrders);
@@ -1313,30 +1406,24 @@ export default function App() {
       setWishlist(savedWishlist);
       setMediaLibrary(savedMedia);
       setAdminCredentials(savedAdminCreds || DEFAULT_ADMIN_CREDS);
+      setCustomers(savedCustomers || {});
+      setCurrentCustomerId(savedCustomerId || null);
 
       if (mergedPublished.firebaseDatabaseUrl) {
-        try {
-          setCloudSyncStatus('syncing');
-          const cloudData = await CloudSyncService.pullStoreFromFirebase(mergedPublished.firebaseDatabaseUrl);
-          if (cloudData && active) {
-            if (Array.isArray(cloudData.products)) setProducts(cloudData.products);
-            if (Array.isArray(cloudData.categories)) setCategories(cloudData.categories);
-            if (Array.isArray(cloudData.instagramPosts)) setInstagramPosts(cloudData.instagramPosts);
-            if (Array.isArray(cloudData.reviews)) setReviews(cloudData.reviews);
-            if (cloudData.publishedConfig) {
-              const cloudCfg = { ...INITIAL_SITE_CONFIG, ...cloudData.publishedConfig };
-              setPublishedConfig(cloudCfg);
-              setDraftConfig(cloudCfg);
-            }
-            if (cloudData.adminCredentials?.email && cloudData.adminCredentials?.password) {
-              setAdminCredentials(cloudData.adminCredentials);
-            }
+        setCloudSyncStatus('syncing');
+        const pullResult = await CloudSyncService.pullStoreFromFirebase(mergedPublished.firebaseDatabaseUrl);
+        if (active) {
+          if (!pullResult.ok) {
+            setCloudSyncStatus('error');
+            setCloudSyncError(pullResult.error || 'Unable to reach Firebase Realtime Database.');
+          } else if (pullResult.data) {
+            applyCloudSnapshot(pullResult.data);
             setCloudSyncStatus('synced');
+            setCloudSyncError('');
           } else {
-            setCloudSyncStatus('local');
+            setCloudSyncStatus('empty');
+            setCloudSyncError('Firebase is connected, but no store data has been pushed yet.');
           }
-        } catch {
-          setCloudSyncStatus('error');
         }
       }
 
@@ -1356,28 +1443,58 @@ export default function App() {
   useEffect(() => { if (hydrated) StorageService.setState('cart', cart); }, [cart, hydrated]);
   useEffect(() => { if (hydrated) StorageService.setState('wishlist', wishlist); }, [wishlist, hydrated]);
   useEffect(() => { if (hydrated) StorageService.setState('adminCredentials', adminCredentials); }, [adminCredentials, hydrated]);
+  useEffect(() => { if (hydrated) StorageService.setState('customers', customers); }, [customers, hydrated]);
+  useEffect(() => { if (hydrated) StorageService.setState('currentCustomerId', currentCustomerId); }, [currentCustomerId, hydrated]);
 
-  const syncNowToCloud = async (overrideData = {}) => {
+  const syncNowToCloud = async (overrideData = {}, { full = false } = {}) => {
     const dbUrl = overrideData.publishedConfig?.firebaseDatabaseUrl ?? publishedConfig.firebaseDatabaseUrl;
     if (!dbUrl) return { ok: false, error: 'Add your Firebase Realtime Database URL in Website Settings first.' };
     try {
       setCloudSyncStatus('syncing');
-      await CloudSyncService.pushStoreToFirebase(dbUrl, {
-        products: overrideData.products ?? products,
-        categories: overrideData.categories ?? categories,
-        orders: overrideData.orders ?? orders,
-        customEnquiries: overrideData.customEnquiries ?? customEnquiries,
-        instagramPosts: overrideData.instagramPosts ?? instagramPosts,
-        reviews: overrideData.reviews ?? reviews,
-        publishedConfig: overrideData.publishedConfig ?? publishedConfig,
-        adminCredentials: overrideData.adminCredentials ?? adminCredentials
-      });
+      setCloudSyncError('');
+      const hasOverrides = Object.keys(overrideData).length > 0;
+      const payload = (full || !hasOverrides)
+        ? {
+            products: overrideData.products ?? products,
+            categories: overrideData.categories ?? categories,
+            orders: overrideData.orders ?? orders,
+            customEnquiries: overrideData.customEnquiries ?? customEnquiries,
+            instagramPosts: overrideData.instagramPosts ?? instagramPosts,
+            reviews: overrideData.reviews ?? reviews,
+            publishedConfig: overrideData.publishedConfig ?? publishedConfig,
+            adminCredentials: overrideData.adminCredentials ?? adminCredentials,
+            customers: overrideData.customers ?? customers
+          }
+        : overrideData;
+      await CloudSyncService.pushStoreToFirebase(dbUrl, payload, { replaceAll: full });
       setCloudSyncStatus('synced');
       return { ok: true };
     } catch (err) {
       setCloudSyncStatus('error');
+      setCloudSyncError(err.message);
       return { ok: false, error: err.message };
     }
+  };
+
+  const pullLatestFromCloud = async (customUrl) => {
+    const dbUrl = customUrl || publishedConfig.firebaseDatabaseUrl;
+    if (!dbUrl) return { ok: false, error: 'Missing Firebase Realtime Database URL.' };
+    setCloudSyncStatus('syncing');
+    const pullResult = await CloudSyncService.pullStoreFromFirebase(dbUrl);
+    if (!pullResult.ok) {
+      setCloudSyncStatus('error');
+      setCloudSyncError(pullResult.error);
+      return { ok: false, error: pullResult.error };
+    }
+    if (pullResult.data) {
+      applyCloudSnapshot(pullResult.data);
+      setCloudSyncStatus('synced');
+      setCloudSyncError('');
+      return { ok: true, hasData: true };
+    }
+    setCloudSyncStatus('empty');
+    setCloudSyncError('Firebase is connected, but no store data has been pushed yet.');
+    return { ok: true, hasData: false };
   };
 
   const handleResetStoreData = async (mode = 'clear-samples') => {
@@ -1446,6 +1563,77 @@ export default function App() {
   const [isAdminAuthenticated, setIsAdminAuthenticated] = useState(() => {
     try { return sessionStorage.getItem('timbells_admin_auth') === 'true'; } catch { return false; }
   });
+  const [customerAuthModal, setCustomerAuthModal] = useState(null);
+  const [trackOrderPrefill, setTrackOrderPrefill] = useState('');
+
+  const currentCustomer = useMemo(
+    () => (currentCustomerId && customers ? customers[currentCustomerId] || null : null),
+    [currentCustomerId, customers]
+  );
+
+  // Automatic debounced cloud sync whenever an authenticated Admin modifies store data
+  useEffect(() => {
+    if (!hydrated || !isAdminAuthenticated || !publishedConfig.firebaseDatabaseUrl) return;
+    if (publishedConfig.autoCloudSync === false) return;
+    if (skipAutoSyncRef.current) {
+      skipAutoSyncRef.current = false;
+      return;
+    }
+    const timer = setTimeout(() => {
+      syncNowToCloud({
+        products,
+        categories,
+        orders,
+        customEnquiries,
+        instagramPosts,
+        reviews,
+        publishedConfig,
+        adminCredentials
+      });
+    }, 800);
+    return () => clearTimeout(timer);
+  }, [
+    hydrated,
+    isAdminAuthenticated,
+    products,
+    categories,
+    orders,
+    customEnquiries,
+    instagramPosts,
+    reviews,
+    publishedConfig,
+    adminCredentials
+  ]);
+
+  const handleRegisterCustomer = async (newCustomer) => {
+    const nextCustomers = { ...customers, [newCustomer.id]: newCustomer };
+    setCustomers(nextCustomers);
+    setCurrentCustomerId(newCustomer.id);
+    if (publishedConfig.firebaseDatabaseUrl) {
+      try {
+        await CloudSyncService.pushCustomerToFirebase(publishedConfig.firebaseDatabaseUrl, newCustomer);
+      } catch (err) {
+        console.warn('Customer cloud sync failed:', err);
+      }
+    }
+  };
+
+  const handleUpdateCustomer = async (updatedCustomer) => {
+    const nextCustomers = { ...customers, [updatedCustomer.id]: updatedCustomer };
+    setCustomers(nextCustomers);
+    if (publishedConfig.firebaseDatabaseUrl) {
+      try {
+        await CloudSyncService.pushCustomerToFirebase(publishedConfig.firebaseDatabaseUrl, updatedCustomer);
+      } catch (err) {
+        console.warn('Customer update cloud sync failed:', err);
+      }
+    }
+  };
+
+  const handleCustomerLogout = () => {
+    setCurrentCustomerId(null);
+    triggerFlowerToast('Signed out of your account');
+  };
 
   const triggerFlowerToast = (text) => {
     setFlowerToast({ id: Date.now(), text });
@@ -1672,13 +1860,24 @@ export default function App() {
             })}
           </nav>
 
-          <div className="flex items-center gap-1.5 sm:gap-3">
+          <div className="flex items-center gap-1.5 sm:gap-2.5">
             <button
               onClick={() => setSearchModalOpen(true)}
               className="p-2.5 rounded-full hover:bg-[#F5DDE0]/50 text-[#463832] transition"
               aria-label="Search"
             >
               <Search className="w-5 h-5" />
+            </button>
+
+            <button
+              onClick={() => currentCustomer ? navigateTo('account') : setCustomerAuthModal({ mode: 'login' })}
+              className="px-2.5 sm:px-3 py-2 rounded-full hover:bg-[#F5DDE0]/50 text-[#463832] transition flex items-center gap-1.5 text-xs font-semibold"
+              aria-label="My Account"
+            >
+              <User className="w-4 h-4 sm:w-5 sm:h-5" />
+              <span className="hidden md:inline">
+                {currentCustomer ? currentCustomer.name.split(' ')[0] : 'Sign In'}
+              </span>
             </button>
 
             <button
@@ -1847,7 +2046,23 @@ export default function App() {
         )}
 
         {activePage === 'track' && (
-          <OrderTrackingView orders={orders} whatsappDisplay={publishedConfig.whatsappDisplay} />
+          <OrderTrackingView orders={orders} whatsappDisplay={publishedConfig.whatsappDisplay} initialQuery={trackOrderPrefill} />
+        )}
+
+        {activePage === 'account' && (
+          <CustomerAccountView
+            currentCustomer={currentCustomer}
+            orders={orders}
+            onOpenAuthModal={(mode = 'login') => setCustomerAuthModal({ mode })}
+            onUpdateCustomer={handleUpdateCustomer}
+            onLogout={handleCustomerLogout}
+            onTrackOrder={(orderId) => {
+              setTrackOrderPrefill(orderId);
+              navigateTo('track');
+            }}
+            onNavigate={navigateTo}
+            onTriggerToast={triggerFlowerToast}
+          />
         )}
 
         {activePage === 'story' && (
@@ -1887,7 +2102,9 @@ export default function App() {
             mediaLibrary={mediaLibrary}
             setMediaLibrary={setMediaLibrary}
             cloudSyncStatus={cloudSyncStatus}
+            cloudSyncError={cloudSyncError}
             onSyncCloud={syncNowToCloud}
+            onPullCloud={pullLatestFromCloud}
             onResetStoreData={handleResetStoreData}
             onTriggerToast={triggerFlowerToast}
           />
@@ -1947,6 +2164,7 @@ export default function App() {
                 <li><button onClick={() => navigateTo('home')} className="hover:text-white transition">Home</button></li>
                 <li><button onClick={() => navigateTo('shop', { category: 'All' })} className="hover:text-white transition">Shop All Creations</button></li>
                 <li><button onClick={() => navigateTo('custom')} className="hover:text-white transition">Custom Order Studio</button></li>
+                <li><button onClick={() => navigateTo('account')} className="hover:text-white transition">My Account & Orders</button></li>
                 <li><button onClick={() => navigateTo('track')} className="hover:text-white transition">Track Your Order</button></li>
                 <li><button onClick={() => navigateTo('story')} className="hover:text-white transition">Our Handmade Story</button></li>
                 <li><button onClick={() => navigateTo('admin')} className="hover:text-white transition">Admin Control Panel</button></li>
@@ -2010,6 +2228,7 @@ export default function App() {
                   { id: 'home', label: 'Home' },
                   { id: 'shop', label: 'Shop All Creations' },
                   { id: 'custom', label: 'Custom Order Studio ♡' },
+                  { id: 'account', label: currentCustomer ? `My Account (${currentCustomer.name.split(' ')[0]})` : 'Customer Sign In / Up' },
                   { id: 'track', label: 'Track Your Order' },
                   { id: 'story', label: 'Our Story' },
                   { id: 'admin', label: 'Admin Studio CMS' }
@@ -2092,14 +2311,64 @@ export default function App() {
           total={cartTotal}
           whatsappNumber={publishedConfig.whatsappNumber}
           whatsappDisplay={publishedConfig.whatsappDisplay}
+          currentCustomer={currentCustomer}
+          onOpenAuthModal={(mode = 'login') => setCustomerAuthModal({ mode })}
+          onSaveCustomerAddress={async (addr) => {
+            if (!currentCustomer) return;
+            const existing = currentCustomer.addresses || [];
+            const alreadySaved = existing.some(
+              (a) => a.address?.toLowerCase() === addr.address?.toLowerCase() && a.pinCode === addr.pinCode
+            );
+            if (!alreadySaved) {
+              const newAddr = {
+                id: `addr-${Date.now()}`,
+                label: existing.length === 0 ? 'Home' : `Address ${existing.length + 1}`,
+                fullName: addr.customerName,
+                phone: addr.mobile,
+                address: addr.address,
+                city: addr.city,
+                state: addr.state,
+                pinCode: addr.pinCode,
+                isDefault: existing.length === 0
+              };
+              await handleUpdateCustomer({ ...currentCustomer, addresses: [...existing, newAddr] });
+            }
+          }}
           onClose={() => setCheckoutModalOpen(false)}
-          onOrderPlaced={(newOrder) => {
+          onOrderPlaced={async (newOrder) => {
             const updated = [newOrder, ...orders];
             setOrders(updated);
             setCart([]);
-            if (publishedConfig.firebaseDatabaseUrl) syncNowToCloud({ orders: updated });
+            if (publishedConfig.firebaseDatabaseUrl) {
+              try {
+                const res = await CloudSyncService.appendArrayItemToFirebase(
+                  publishedConfig.firebaseDatabaseUrl,
+                  'orders',
+                  newOrder,
+                  updated
+                );
+                if (res?.data) setOrders(res.data);
+              } catch (err) {
+                console.warn('Order cloud sync failed:', err);
+              }
+            }
           }}
-          onTrackOrder={() => { setCheckoutModalOpen(false); navigateTo('track'); }}
+          onTrackOrder={(orderId) => {
+            setCheckoutModalOpen(false);
+            if (orderId) setTrackOrderPrefill(orderId);
+            navigateTo('track');
+          }}
+        />
+      )}
+
+      {customerAuthModal && (
+        <CustomerAuthModal
+          initialMode={customerAuthModal.mode || 'login'}
+          customers={customers}
+          onClose={() => setCustomerAuthModal(null)}
+          onLoginSuccess={(cust) => setCurrentCustomerId(cust.id)}
+          onRegisterCustomer={handleRegisterCustomer}
+          onTriggerToast={triggerFlowerToast}
         />
       )}
 
@@ -3355,8 +3624,11 @@ function CustomOrderSection({ whatsappNumber, whatsappDisplay, onSubmitCustomOrd
   );
 }
 
-function OrderTrackingView({ orders, whatsappDisplay }) {
-  const [queryId, setQueryId] = useState('TMB-1042');
+function OrderTrackingView({ orders, whatsappDisplay, initialQuery = '' }) {
+  const [queryId, setQueryId] = useState(initialQuery || 'TMB-1042');
+  useEffect(() => {
+    if (initialQuery) setQueryId(initialQuery);
+  }, [initialQuery]);
   const foundOrder = orders.find(
     (o) => o.id.toLowerCase() === queryId.trim().toLowerCase() || o.mobile.includes(queryId.trim())
   );
@@ -3637,24 +3909,56 @@ function CartDrawer({ cart, subtotal, shipping, total, freeThreshold, onClose, o
   );
 }
 
-function CheckoutModal({ cart, subtotal, shipping, total, whatsappNumber, whatsappDisplay, onClose, onOrderPlaced, onTrackOrder }) {
+function CheckoutModal({
+  cart,
+  subtotal,
+  shipping,
+  total,
+  whatsappNumber,
+  whatsappDisplay,
+  currentCustomer,
+  onOpenAuthModal,
+  onSaveCustomerAddress,
+  onClose,
+  onOrderPlaced,
+  onTrackOrder
+}) {
+  const defaultAddr = currentCustomer?.addresses?.find((a) => a.isDefault) || currentCustomer?.addresses?.[0] || null;
   const [form, setForm] = useState({
-    customerName: '',
-    mobile: '',
-    email: '',
-    address: '',
-    city: '',
-    state: '',
-    pinCode: '',
+    customerName: defaultAddr?.fullName || currentCustomer?.name || '',
+    mobile: defaultAddr?.phone || currentCustomer?.phone || '',
+    email: currentCustomer?.email || '',
+    address: defaultAddr?.address || '',
+    city: defaultAddr?.city || '',
+    state: defaultAddr?.state || '',
+    pinCode: defaultAddr?.pinCode || '',
     notes: ''
   });
+  const [saveAddrToProfile, setSaveAddrToProfile] = useState(true);
   const [placedOrder, setPlacedOrder] = useState(null);
 
-  const handleCheckout = (e) => {
+  useEffect(() => {
+    if (currentCustomer && !form.customerName && !form.address) {
+      const addr = currentCustomer.addresses?.find((a) => a.isDefault) || currentCustomer.addresses?.[0];
+      setForm((prev) => ({
+        ...prev,
+        customerName: addr?.fullName || currentCustomer.name || prev.customerName,
+        mobile: addr?.phone || currentCustomer.phone || prev.mobile,
+        email: currentCustomer.email || prev.email,
+        address: addr?.address || prev.address,
+        city: addr?.city || prev.city,
+        state: addr?.state || prev.state,
+        pinCode: addr?.pinCode || prev.pinCode
+      }));
+    }
+  }, [currentCustomer]);
+
+  const handleCheckout = async (e) => {
     e.preventDefault();
     const orderId = `TMB-${Math.floor(1044 + Math.random() * 8900)}`;
     const newOrder = {
       id: orderId,
+      customerId: currentCustomer?.id || null,
       ...form,
       items: cart.map((c) => ({ name: c.name, color: c.color, qty: c.qty, price: c.price })),
       total,
@@ -3662,6 +3966,9 @@ function CheckoutModal({ cart, subtotal, shipping, total, whatsappNumber, whatsa
       trackingId: 'Pending preparation',
       date: new Date().toISOString().slice(0, 10)
     };
+    if (currentCustomer && saveAddrToProfile && onSaveCustomerAddress) {
+      await onSaveCustomerAddress(form);
+    }
     onOrderPlaced(newOrder);
 
     const itemsSummary = cart
@@ -3707,13 +4014,54 @@ function CheckoutModal({ cart, subtotal, shipping, total, whatsappNumber, whatsa
               <a href={placedOrder.waUrl} target="_blank" rel="noopener noreferrer" className="px-6 py-3 rounded-full bg-[#463832] text-[#FFF9F2] text-xs font-semibold uppercase tracking-widest">
                 Open WhatsApp Confirmation
               </a>
-              <button onClick={onTrackOrder} className="px-6 py-3 rounded-full border border-[#463832] text-xs font-semibold uppercase tracking-widest">
+              <button onClick={() => onTrackOrder(placedOrder.orderId)} className="px-6 py-3 rounded-full border border-[#463832] text-xs font-semibold uppercase tracking-widest">
                 Track Order Status
               </button>
             </div>
           </div>
         ) : (
           <form onSubmit={handleCheckout} className="space-y-3 text-xs sm:text-sm">
+            {currentCustomer ? (
+              <div className="p-3.5 rounded-2xl bg-[#F5DDE0]/40 border border-[#E9DCCB] space-y-2 text-xs">
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold text-[#463832]">Signed in as {currentCustomer.name}</span>
+                  <span className="text-[11px] text-[#C88F9B] font-semibold">Order will save to your profile</span>
+                </div>
+                {currentCustomer.addresses?.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5 pt-1">
+                    {currentCustomer.addresses.map((addr) => (
+                      <button
+                        key={addr.id}
+                        type="button"
+                        onClick={() => setForm((prev) => ({
+                          ...prev,
+                          customerName: addr.fullName || prev.customerName,
+                          mobile: addr.phone || prev.mobile,
+                          address: addr.address,
+                          city: addr.city,
+                          state: addr.state,
+                          pinCode: addr.pinCode
+                        }))}
+                        className="px-3 py-1 rounded-full bg-white border border-[#E9DCCB] hover:border-[#463832] text-[11px] font-semibold"
+                      >
+                        Use {addr.label} ({addr.city})
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="p-3.5 rounded-2xl bg-white border border-[#E9DCCB] flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span className="text-[#463832]/80">Have an account? Sign in to auto-fill saved address &amp; save order.</span>
+                <button
+                  type="button"
+                  onClick={() => onOpenAuthModal && onOpenAuthModal('login')}
+                  className="px-3.5 py-1.5 rounded-full bg-[#463832] text-[#FFF9F2] text-[11px] font-semibold"
+                >
+                  Sign In / Sign Up
+                </button>
+              </div>
+            )}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <input required placeholder="Full Name *" value={form.customerName} onChange={(e) => setForm({ ...form, customerName: e.target.value })} className="px-4 py-3 rounded-2xl bg-white border border-[#E9DCCB]" />
               <input required placeholder="Mobile / WhatsApp Number *" value={form.mobile} onChange={(e) => setForm({ ...form, mobile: e.target.value })} className="px-4 py-3 rounded-2xl bg-white border border-[#E9DCCB]" />
@@ -3724,6 +4072,17 @@ function CheckoutModal({ cart, subtotal, shipping, total, whatsappNumber, whatsa
               <input required placeholder="PIN Code *" value={form.pinCode} onChange={(e) => setForm({ ...form, pinCode: e.target.value })} className="px-4 py-3 rounded-2xl bg-white border border-[#E9DCCB]" />
               <input placeholder="Gift Card Message / Notes" value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} className="px-4 py-3 rounded-2xl bg-white border border-[#E9DCCB]" />
             </div>
+
+            {currentCustomer && (
+              <label className="flex items-center gap-2 text-xs text-[#463832]/80 pt-1">
+                <input
+                  type="checkbox"
+                  checked={saveAddrToProfile}
+                  onChange={(e) => setSaveAddrToProfile(e.target.checked)}
+                />
+                <span>Save this delivery address to my profile for future orders</span>
+              </label>
+            )}
 
             <div className="p-4 rounded-2xl bg-white border border-[#E9DCCB] flex justify-between items-center font-bold">
               <span>Order Total ({cart.reduce((s, i) => s + i.qty, 0)} items)</span>
@@ -3834,7 +4193,9 @@ function AdminControlCenter({
   mediaLibrary,
   setMediaLibrary,
   cloudSyncStatus,
+  cloudSyncError,
   onSyncCloud,
+  onPullCloud,
   onResetStoreData,
   onTriggerToast
 }) {
@@ -3977,8 +4338,22 @@ function AdminControlCenter({
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-[11px] uppercase tracking-widest text-[#C88F9B] font-bold">Visual Control Panel</span>
               {publishedConfig.firebaseDatabaseUrl ? (
-                <span className="px-2.5 py-0.5 rounded-full bg-[#A8B5A0]/35 text-[#463832] text-[10px] font-bold">
-                  ● Firebase Cloud {cloudSyncStatus === 'syncing' ? 'Syncing...' : 'Connected'}
+                <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold ${
+                  cloudSyncStatus === 'error'
+                    ? 'bg-red-100 text-red-700'
+                    : cloudSyncStatus === 'empty'
+                      ? 'bg-amber-100 text-amber-800'
+                      : 'bg-[#A8B5A0]/35 text-[#463832]'
+                }`}>
+                  ● Firebase Cloud: {
+                    cloudSyncStatus === 'syncing'
+                      ? 'Syncing...'
+                      : cloudSyncStatus === 'error'
+                        ? 'Sync Error (Local Only!)'
+                        : cloudSyncStatus === 'empty'
+                          ? 'Needs Initial Push'
+                          : 'Synced Live'
+                  }
                 </span>
               ) : (
                 <span className="px-2.5 py-0.5 rounded-full bg-[#E9DCCB]/70 text-[#463832] text-[10px] font-semibold">
@@ -4027,6 +4402,37 @@ function AdminControlCenter({
           </button>
         </div>
       </div>
+
+      {(cloudSyncStatus === 'error' || cloudSyncStatus === 'empty') && (
+        <div className={`mb-6 p-4 rounded-2xl border flex flex-wrap items-center justify-between gap-3 text-xs ${
+          cloudSyncStatus === 'error'
+            ? 'bg-red-50 border-red-200 text-red-800'
+            : 'bg-amber-50 border-amber-200 text-amber-900'
+        }`}>
+          <div className="flex items-start gap-2.5">
+            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+            <div>
+              <p className="font-bold">
+                {cloudSyncStatus === 'error'
+                  ? 'Cloud Database Sync Blocked — Changes are only saving on this browser!'
+                  : 'Firebase Database is empty — Push your store data once so other browsers & devices see it.'}
+              </p>
+              {cloudSyncError && <p className="mt-0.5 opacity-90">{cloudSyncError}</p>}
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={async () => {
+              const res = await onSyncCloud({}, { full: true });
+              if (res.ok) onTriggerToast('All store data pushed to Firebase Cloud ♡');
+              else onTriggerToast(res.error || 'Firebase sync failed');
+            }}
+            className="px-4 py-2 rounded-full bg-[#463832] text-[#FFF9F2] font-semibold shrink-0"
+          >
+            Push All Data to Cloud
+          </button>
+        </div>
+      )}
 
       {mobileSidebarOpen && (
         <div className="fixed inset-0 z-50 flex lg:hidden">
@@ -5362,9 +5768,15 @@ function AdminControlCenter({
                     setNewAdminPass('');
                     setConfirmAdminPass('');
                     if (publishedConfig.firebaseDatabaseUrl) {
-                      await onSyncCloud({ adminCredentials: nextCreds });
+                      const res = await onSyncCloud({ adminCredentials: nextCreds });
+                      if (res.ok) {
+                        onTriggerToast('Admin ID & Password updated & synced to Cloud ♡');
+                      } else {
+                        onTriggerToast(`Saved locally, but Cloud sync failed: ${res.error}`);
+                      }
+                    } else {
+                      onTriggerToast('Admin ID & Password updated locally ♡');
                     }
-                    onTriggerToast('Admin ID & Password updated securely ♡');
                   }}
                   className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs"
                 >
@@ -5431,14 +5843,31 @@ function AdminControlCenter({
                       onClick={async () => {
                         const updatedCfg = { ...publishedConfig, firebaseDatabaseUrl: draftConfig.firebaseDatabaseUrl };
                         setPublishedConfig(updatedCfg);
-                        const res = await onSyncCloud({ publishedConfig: updatedCfg });
-                        if (res.ok) onTriggerToast('Connected & synced to Firebase Cloud ♡');
+                        const res = await onSyncCloud({ publishedConfig: updatedCfg }, { full: true });
+                        if (res.ok) onTriggerToast('Connected & synced all store data to Firebase Cloud ♡');
                         else onTriggerToast(res.error || 'Saved URL — check Firebase rules to sync');
                       }}
                       className="px-6 py-3 rounded-full bg-[#463832] text-[#FFF9F2] font-semibold uppercase tracking-widest"
                     >
-                      Save & Sync Now to Firebase
+                      Save &amp; Push All to Firebase
                     </button>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const res = await onPullCloud(draftConfig.firebaseDatabaseUrl);
+                        if (res.ok && res.hasData) onTriggerToast('Pulled latest store data from Firebase ♡');
+                        else if (res.ok) onTriggerToast('Firebase is reachable, but empty. Click Push All to initialize.');
+                        else onTriggerToast(res.error || 'Failed to pull from Firebase');
+                      }}
+                      className="px-5 py-3 rounded-full border border-[#463832] text-[#463832] font-semibold uppercase tracking-widest flex items-center gap-1.5"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      <span>Pull Latest from Cloud</span>
+                    </button>
+                  </div>
+                  <div className="p-3.5 rounded-2xl bg-[#FFF9F2] border border-[#E9DCCB] text-[11px] text-[#463832]/85 space-y-1">
+                    <p className="font-bold">Required Firebase Realtime Database Rules (if you see 401/403 Sync Error):</p>
+                    <pre className="font-mono bg-white p-2 rounded-xl border border-[#E9DCCB] overflow-x-auto">{`{ "rules": { ".read": true, ".write": true } }`}</pre>
                   </div>
                 </div>
               </div>
