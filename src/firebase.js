@@ -135,13 +135,21 @@ export async function pullPublicStore() {
   if (!db) return { ok: false, error: 'Firebase Web Config missing (VITE_FIREBASE_API_KEY).' };
   const keys = ['products', 'categories', 'instagramPosts', 'reviews', 'publishedConfig'];
   const snaps = await Promise.all(keys.map((k) => get(ref(db, `timbells_store/${k}`))));
+  const hasAnyData = snaps.some((s) => s.val() !== null && s.val() !== undefined);
   const result = {};
-  keys.forEach((k, idx) => {
-    const val = snaps[idx].val();
-    if (val !== null && val !== undefined) {
-      result[k] = k === 'reviews' ? mapOrArrayToArray(val) : val;
+  if (hasAnyData) {
+    // Firebase RTDB deletes empty arrays ([]) when saved, so if the store is initialized
+    // in Firebase, missing list nodes mean "intentionally empty" ([]), not "use demo defaults".
+    result.products = mapOrArrayToArray(snaps[0].val());
+    if (snaps[1].val() !== null && snaps[1].val() !== undefined) {
+      result.categories = mapOrArrayToArray(snaps[1].val());
     }
-  });
+    result.instagramPosts = mapOrArrayToArray(snaps[2].val());
+    result.reviews = mapOrArrayToArray(snaps[3].val());
+    if (snaps[4].val() !== null && snaps[4].val() !== undefined) {
+      result.publishedConfig = snaps[4].val();
+    }
+  }
   return { ok: true, data: result };
 }
 

@@ -1551,9 +1551,9 @@ export default function App() {
           const admRes = await pullAdminStore();
           if (admRes.ok) {
             skipAutoSyncRef.current = true;
-            if (admRes.orders?.length) setOrders(admRes.orders);
-            if (admRes.customEnquiries?.length) setCustomEnquiries(admRes.customEnquiries);
-            if (admRes.customers && Object.keys(admRes.customers).length) setCustomers(admRes.customers);
+            setOrders(admRes.orders || []);
+            setCustomEnquiries(admRes.customEnquiries || []);
+            if (admRes.customers) setCustomers(admRes.customers);
             hasData = true;
           }
         }
@@ -1598,13 +1598,14 @@ export default function App() {
       setWishlist([]);
       await StorageService.clearAllMedia();
       setMediaLibrary([]);
-      if (publishedConfig.firebaseDatabaseUrl) {
+      if (publishedConfig.firebaseDatabaseUrl || isFirebaseAuthConfigured()) {
         await syncNowToCloud({
           products: [],
           orders: [],
           customEnquiries: [],
           reviews: [],
-          instagramPosts: []
+          instagramPosts: [],
+          publishedConfig
         });
       }
       triggerFlowerToast('All sample data cleared! Your boutique is now a clean slate ♡');
@@ -1709,8 +1710,8 @@ export default function App() {
           const adm = await pullAdminStore();
           if (adm.ok) {
             skipAutoSyncRef.current = true;
-            if (adm.orders?.length) setOrders(adm.orders);
-            if (adm.customEnquiries?.length) setCustomEnquiries(adm.customEnquiries);
+            setOrders(adm.orders || []);
+            setCustomEnquiries(adm.customEnquiries || []);
             if (adm.customers) setCustomers(adm.customers);
           }
         } catch (err) {
@@ -2595,6 +2596,65 @@ export default function App() {
   );
 }
 
+function AutoPlayReelCard({ post, isPreviewMode, onOpenReel }) {
+  const videoRef = useRef(null);
+
+  useEffect(() => {
+    const el = videoRef.current;
+    if (!el || !post.videoUrl || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        entries.forEach((entry) => {
+          if (entry.isIntersecting && entry.intersectionRatio >= 0.4) {
+            el.play().catch(() => {});
+          } else {
+            el.pause();
+          }
+        });
+      },
+      { threshold: [0, 0.4, 0.8] }
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [post.videoUrl]);
+
+  return (
+    <div
+      onClick={() => !isPreviewMode && onOpenReel(post)}
+      className="group relative aspect-[4/5] rounded-3xl overflow-hidden bg-[#E9DCCB] border border-[#E9DCCB] cursor-pointer shadow-xs hover:shadow-xl transition-all"
+    >
+      {post.videoUrl ? (
+        <video
+          ref={videoRef}
+          src={post.videoUrl}
+          poster={post.thumbnail || undefined}
+          muted
+          loop
+          playsInline
+          preload="metadata"
+          className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
+        />
+      ) : (
+        <img
+          src={post.thumbnail}
+          alt={post.title}
+          loading="lazy"
+          className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
+        />
+      )}
+      <div className="absolute top-3.5 right-3.5 w-9 h-9 rounded-full bg-[#463832]/75 backdrop-blur-xs text-white flex items-center justify-center">
+        {post.isReel ? <Play className="w-4 h-4 fill-current ml-0.5" /> : <InstagramIcon className="w-4 h-4" />}
+      </div>
+      <div className="absolute inset-0 bg-gradient-to-t from-[#463832]/85 via-[#463832]/25 to-transparent opacity-85 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity p-4 sm:p-6 flex flex-col justify-end text-[#FFF9F2]">
+        <span className="text-[11px] uppercase tracking-widest text-[#F5DDE0] font-semibold">
+          {post.videoUrl ? 'Playing Muted' : post.isReel ? 'Watch Reel Preview' : 'Studio Moment'} • ♡ {post.likes}
+        </span>
+        <p className="font-serif-editorial text-lg sm:text-xl leading-snug mt-1">{post.title}</p>
+      </div>
+    </div>
+  );
+}
+
 // ============================================================================
 // 5. HOMEPAGE VIEW (DYNAMICALLY DRIVEN BY PUBLISHED HOMEPAGE EDITOR CONFIG)
 // ============================================================================
@@ -2945,27 +3005,12 @@ function HomeView({
           {instagramPosts.length > 0 && (
             <div className="grid grid-cols-2 md:grid-cols-3 gap-4 sm:gap-6">
               {instagramPosts.slice(0, 6).map((post) => (
-                <div
+                <AutoPlayReelCard
                   key={post.id}
-                  onClick={() => !isPreviewMode && onOpenReel(post)}
-                  className="group relative aspect-[4/5] rounded-3xl overflow-hidden bg-[#E9DCCB] border border-[#E9DCCB] cursor-pointer shadow-xs hover:shadow-xl transition-all"
-                >
-                  <img
-                    src={post.thumbnail}
-                    alt={post.title}
-                    loading="lazy"
-                    className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
-                  />
-                  <div className="absolute top-3.5 right-3.5 w-9 h-9 rounded-full bg-[#463832]/75 backdrop-blur-xs text-white flex items-center justify-center">
-                    {post.isReel ? <Play className="w-4 h-4 fill-current ml-0.5" /> : <InstagramIcon className="w-4 h-4" />}
-                  </div>
-                  <div className="absolute inset-0 bg-gradient-to-t from-[#463832]/85 via-[#463832]/25 to-transparent opacity-85 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity p-4 sm:p-6 flex flex-col justify-end text-[#FFF9F2]">
-                    <span className="text-[11px] uppercase tracking-widest text-[#F5DDE0] font-semibold">
-                      {post.isReel ? 'Watch Reel Preview' : 'Studio Moment'} • ♡ {post.likes}
-                    </span>
-                    <p className="font-serif-editorial text-lg sm:text-xl leading-snug mt-1">{post.title}</p>
-                  </div>
-                </div>
+                  post={post}
+                  isPreviewMode={isPreviewMode}
+                  onOpenReel={onOpenReel}
+                />
               ))}
             </div>
           )}
@@ -4537,7 +4582,11 @@ function InstagramReelModal({ post, instagramUrl, instagramHandle, onClose }) {
       <div className="fixed inset-0 bg-[#463832]/65 backdrop-blur-xs" onClick={onClose} />
       <div className="relative bg-[#FFF9F2] w-full max-w-md rounded-[32px] border border-[#E9DCCB] overflow-hidden z-10 shadow-2xl">
         <div className="relative aspect-[4/5] bg-black">
-          <img src={post.thumbnail} alt={post.title} className="w-full h-full object-cover" />
+          {post.videoUrl ? (
+            <video src={post.videoUrl} poster={post.thumbnail || undefined} controls autoPlay loop playsInline className="w-full h-full object-cover" />
+          ) : (
+            <img src={post.thumbnail} alt={post.title} className="w-full h-full object-cover" />
+          )}
           <button onClick={onClose} className="absolute top-4 right-4 w-9 h-9 rounded-full bg-[#463832]/80 text-white flex items-center justify-center">
             <X className="w-4 h-4" />
           </button>
@@ -4657,7 +4706,7 @@ function AdminControlCenter({
   const [editorAccordion, setEditorAccordion] = useState('hero');
   const [publishConfirmOpen, setPublishConfirmOpen] = useState(false);
 
-  const [newIg, setNewIg] = useState({ title: '', caption: '', thumbnail: '', reelUrl: DEFAULT_INSTAGRAM, embedUrl: '', isReel: true });
+  const [newIg, setNewIg] = useState({ title: '', caption: '', thumbnail: '', videoUrl: '', reelUrl: DEFAULT_INSTAGRAM, embedUrl: '', isReel: true });
 
   const renderSectionIcon = (id, className = 'w-4 h-4 shrink-0') => {
     switch (id) {
@@ -5971,7 +6020,7 @@ function AdminControlCenter({
                     ...instagramPosts
                   ];
                   setInstagramPosts(updated);
-                  setNewIg({ title: '', caption: '', thumbnail: '', reelUrl: publishedConfig.instagramUrl || DEFAULT_INSTAGRAM, embedUrl: '', isReel: true });
+                  setNewIg({ title: '', caption: '', thumbnail: '', videoUrl: '', reelUrl: publishedConfig.instagramUrl || DEFAULT_INSTAGRAM, embedUrl: '', isReel: true });
                   if (publishedConfig.firebaseDatabaseUrl) await onSyncCloud({ instagramPosts: updated });
                   onTriggerToast('Instagram Reel published to homepage ♡');
                 }}
@@ -5982,6 +6031,7 @@ function AdminControlCenter({
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <input required placeholder="Reel Title *" value={newIg.title} onChange={(e) => setNewIg({ ...newIg, title: e.target.value })} className="px-4 py-3 rounded-2xl bg-[#FFF9F2] border border-[#E9DCCB]" />
                   <input placeholder="Instagram Reel Link (https://www.instagram.com/reel/...)" value={newIg.reelUrl} onChange={(e) => setNewIg({ ...newIg, reelUrl: e.target.value })} className="px-4 py-3 rounded-2xl bg-[#FFF9F2] border border-[#E9DCCB]" />
+                  <input placeholder="Direct MP4 Video URL for Muted Scroll Autoplay (e.g. /videos/reel1.mp4)" value={newIg.videoUrl} onChange={(e) => setNewIg({ ...newIg, videoUrl: e.target.value })} className="sm:col-span-2 px-4 py-3 rounded-2xl bg-[#FFF9F2] border border-[#E9DCCB]" />
                   <input placeholder="Short Story Caption" value={newIg.caption} onChange={(e) => setNewIg({ ...newIg, caption: e.target.value })} className="sm:col-span-2 px-4 py-3 rounded-2xl bg-[#FFF9F2] border border-[#E9DCCB]" />
                 </div>
                 <button type="submit" className="px-7 py-3.5 rounded-full bg-[#463832] text-[#FFF9F2] font-semibold uppercase tracking-widest">
