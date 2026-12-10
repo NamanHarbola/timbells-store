@@ -4707,6 +4707,7 @@ function AdminControlCenter({
   const [publishConfirmOpen, setPublishConfirmOpen] = useState(false);
 
   const [newIg, setNewIg] = useState({ title: '', caption: '', thumbnail: '', videoUrl: '', reelUrl: DEFAULT_INSTAGRAM, embedUrl: '', isReel: true });
+  const [editingIg, setEditingIg] = useState(null);
 
   const renderSectionIcon = (id, className = 'w-4 h-4 shrink-0') => {
     switch (id) {
@@ -6039,10 +6040,114 @@ function AdminControlCenter({
                 </button>
               </form>
 
+              {editingIg && (
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    if (!editingIg.title?.trim()) {
+                      onTriggerToast('Please enter a Reel title');
+                      return;
+                    }
+                    const updated = instagramPosts.map((item) => (item.id === editingIg.id ? editingIg : item));
+                    setInstagramPosts(updated);
+                    setEditingIg(null);
+                    if (publishedConfig.firebaseDatabaseUrl || isFirebaseAuthConfigured()) {
+                      await onSyncCloud({ instagramPosts: updated });
+                    }
+                    onTriggerToast('Reel updated & synced ♡');
+                  }}
+                  className="bg-white p-6 rounded-3xl border-2 border-[#C88F9B] space-y-4 text-xs shadow-sm"
+                >
+                  <div className="flex items-center justify-between">
+                    <h3 className="font-serif-editorial text-2xl font-semibold">Edit Reel / Post</h3>
+                    <button type="button" onClick={() => setEditingIg(null)} className="p-1.5 rounded-full hover:bg-[#FFF9F2]">
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                  <DeviceImageUploader
+                    label="Reel Cover Thumbnail"
+                    aspectPreset="portrait"
+                    value={editingIg.thumbnail || ''}
+                    onChange={(img) => setEditingIg({ ...editingIg, thumbnail: img })}
+                    onMediaSaved={handleMediaSaved}
+                  />
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="font-semibold block mb-1">Reel Title *</label>
+                      <input
+                        required
+                        value={editingIg.title || ''}
+                        onChange={(e) => setEditingIg({ ...editingIg, title: e.target.value })}
+                        placeholder="Reel Title *"
+                        className="w-full px-4 py-3 rounded-2xl bg-[#FFF9F2] border border-[#E9DCCB]"
+                      />
+                    </div>
+                    <div>
+                      <label className="font-semibold block mb-1">Instagram Reel Link</label>
+                      <input
+                        value={editingIg.reelUrl || ''}
+                        onChange={(e) => setEditingIg({ ...editingIg, reelUrl: e.target.value })}
+                        placeholder="https://www.instagram.com/reel/..."
+                        className="w-full px-4 py-3 rounded-2xl bg-[#FFF9F2] border border-[#E9DCCB]"
+                      />
+                    </div>
+                    <div className="sm:col-span-2">
+                      <label className="font-semibold block mb-1">Direct MP4 Video URL (Muted Scroll Autoplay)</label>
+                      <input
+                        value={editingIg.videoUrl || ''}
+                        onChange={(e) => setEditingIg({ ...editingIg, videoUrl: e.target.value })}
+                        placeholder="/videos/reel1.mp4 or https://.../video.mp4"
+                        className="w-full px-4 py-3 rounded-2xl bg-[#FFF9F2] border border-[#E9DCCB]"
+                      />
+                    </div>
+                    <div>
+                      <label className="font-semibold block mb-1">Likes Label</label>
+                      <input
+                        value={editingIg.likes || ''}
+                        onChange={(e) => setEditingIg({ ...editingIg, likes: e.target.value })}
+                        placeholder="e.g. 1.4k"
+                        className="w-full px-4 py-3 rounded-2xl bg-[#FFF9F2] border border-[#E9DCCB]"
+                      />
+                    </div>
+                    <div className="flex items-end pb-2">
+                      <label className="flex items-center gap-2 font-semibold">
+                        <input
+                          type="checkbox"
+                          checked={editingIg.isReel !== false}
+                          onChange={(e) => setEditingIg({ ...editingIg, isReel: e.target.checked })}
+                        />
+                        <span>Show as Reel (Play badge)</span>
+                      </label>
+                    </div>
+                    <div className="sm:col-span-2">
+                      <label className="font-semibold block mb-1">Short Story Caption</label>
+                      <input
+                        value={editingIg.caption || ''}
+                        onChange={(e) => setEditingIg({ ...editingIg, caption: e.target.value })}
+                        placeholder="Short Story Caption"
+                        className="w-full px-4 py-3 rounded-2xl bg-[#FFF9F2] border border-[#E9DCCB]"
+                      />
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <button type="submit" className="px-7 py-3 rounded-full bg-[#463832] text-[#FFF9F2] font-semibold uppercase tracking-widest">
+                      Save Reel Changes
+                    </button>
+                    <button type="button" onClick={() => setEditingIg(null)} className="px-5 py-3 rounded-full border border-[#E9DCCB] font-semibold">
+                      Cancel
+                    </button>
+                  </div>
+                </form>
+              )}
+
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 {instagramPosts.map((post, idx) => (
                   <div key={post.id} className="bg-white p-4 rounded-2xl border border-[#E9DCCB] space-y-3">
-                    <img src={post.thumbnail} alt="" className="w-full h-40 rounded-xl object-cover" />
+                    {post.videoUrl ? (
+                      <video src={post.videoUrl} poster={post.thumbnail || undefined} muted loop playsInline className="w-full h-40 rounded-xl object-cover" />
+                    ) : (
+                      <img src={post.thumbnail} alt="" className="w-full h-40 rounded-xl object-cover" />
+                    )}
                     <p className="text-xs font-semibold line-clamp-1">{post.title}</p>
                     <div className="flex items-center justify-between pt-1">
                       <div className="flex gap-1">
@@ -6053,9 +6158,14 @@ function AdminControlCenter({
                           <ArrowDown className="w-3 h-3" />
                         </button>
                       </div>
-                      <button onClick={() => setInstagramPosts((prev) => prev.filter((item) => item.id !== post.id))} className="text-xs text-red-600 font-semibold">
-                        Remove
-                      </button>
+                      <div className="flex items-center gap-2">
+                        <button onClick={() => setEditingIg({ ...post })} className="text-xs text-[#463832] font-semibold hover:underline">
+                          Edit
+                        </button>
+                        <button onClick={() => setInstagramPosts((prev) => prev.filter((item) => item.id !== post.id))} className="text-xs text-red-600 font-semibold">
+                          Remove
+                        </button>
+                      </div>
                     </div>
                   </div>
                 ))}
