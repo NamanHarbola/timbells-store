@@ -1,8 +1,14 @@
 import React, { useState, useEffect } from 'react';
 import {
-  User, MapPin, ShoppingBag, LogOut, Check, Plus, Trash2, Edit3,
-  Lock, Mail, Phone, Sparkles, CheckCircle2, X, KeyRound, Package
+  User, MapPin, ShoppingBag, LogOut, Plus, Trash2, Edit3, X, Package
 } from 'lucide-react';
+import {
+  isFirebaseAuthConfigured,
+  firebaseSignIn,
+  firebaseSignUpCustomer,
+  firebaseResetPassword,
+  firebaseChangePassword
+} from './firebase.js';
 
 export async function hashCustomerPassword(password) {
   const text = String(password || '');
@@ -35,44 +41,75 @@ export function CustomerAuthModal({
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [error, setError] = useState('');
+  const [infoMsg, setInfoMsg] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
+  const firebaseReady = isFirebaseAuthConfigured();
   const customerList = Object.values(customers || {});
+
+  const handleForgotPassword = async () => {
+    setError('');
+    setInfoMsg('');
+    if (!email.trim().includes('@')) {
+      setError('Enter your email address above first, then click Forgot Password.');
+      return;
+    }
+    if (!firebaseReady) {
+      setError('Password reset emails require Firebase Authentication to be configured.');
+      return;
+    }
+    try {
+      await firebaseResetPassword(email);
+      setInfoMsg(`Password reset link sent to ${email.trim()}. Check your inbox/spam.`);
+    } catch (err) {
+      setError(err?.message || 'Could not send reset email.');
+    }
+  };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
+    setInfoMsg('');
     setSubmitting(true);
 
     try {
       const cleanEmail = email.trim().toLowerCase();
       if (mode === 'login') {
-        const identifier = email.trim().toLowerCase();
-        const identifierDigits = email.replace(/\D/g, '').slice(-10);
+        if (firebaseReady) {
+          const user = await firebaseSignIn(cleanEmail, password);
+          onLoginSuccess({
+            id: user.uid,
+            uid: user.uid,
+            email: user.email,
+            name: user.displayName || cleanEmail.split('@')[0]
+          });
+          onTriggerToast('Welcome back ♡');
+          onClose();
+        } else {
+          const identifier = cleanEmail;
+          const identifierDigits = email.replace(/\D/g, '').slice(-10);
+          const match = customerList.find((c) => {
+            const emailMatch = c.email?.toLowerCase() === identifier;
+            const phoneDigits = (c.phone || '').replace(/\D/g, '').slice(-10);
+            const phoneMatch = identifierDigits.length >= 10 && phoneDigits === identifierDigits;
+            return emailMatch || phoneMatch;
+          });
 
-        const match = customerList.find((c) => {
-          const emailMatch = c.email?.toLowerCase() === identifier;
-          const phoneDigits = (c.phone || '').replace(/\D/g, '').slice(-10);
-          const phoneMatch = identifierDigits.length >= 10 && phoneDigits === identifierDigits;
-          return emailMatch || phoneMatch;
-        });
-
-        if (!match) {
-          setError('No account found with that email or phone number.');
-          setSubmitting(false);
-          return;
+          if (!match) {
+            setError('No account found with that email or phone number.');
+            setSubmitting(false);
+            return;
+          }
+          const hashed = await hashCustomerPassword(password);
+          if (match.passwordHash !== hashed) {
+            setError('Incorrect password. Please try again.');
+            setSubmitting(false);
+            return;
+          }
+          onLoginSuccess(match);
+          onTriggerToast(`Welcome back, ${match.name.split(' ')[0]} ♡`);
+          onClose();
         }
-
-        const hashed = await hashCustomerPassword(password);
-        if (match.passwordHash !== hashed) {
-          setError('Incorrect password. Please try again.');
-          setSubmitting(false);
-          return;
-        }
-
-        onLoginSuccess(match);
-        onTriggerToast(`Welcome back, ${match.name.split(' ')[0]} ♡`);
-        onClose();
       } else {
         if (!name.trim()) {
           setError('Please enter your full name.');
@@ -100,30 +137,47 @@ export function CustomerAuthModal({
           return;
         }
 
-        const existing = customerList.find((c) => c.email?.toLowerCase() === cleanEmail);
-        if (existing) {
-          setError('An account with this email already exists. Please sign in.');
-          setSubmitting(false);
-          return;
+        if (firebaseReady) {
+          const { profile } = await firebaseSignUpCustomer({
+            name: name.trim(),
+            email: cleanEmail,
+            phone: phone.trim(),
+            password
+          });
+          await onRegisterCustomer(profile);
+          onTriggerToast(`Welcome to Timbells, ${profile.name.split(' ')[0]} ♡`);
+          onClose();
+        } else {
+          const existing = customerList.find((c) => c.email?.toLowerCase() === cleanEmail);
+          if (existing) {
+            setError('An account with this email already exists. Please sign in.');
+            setSubmitting(false);
+            return;
+          }
+          const passwordHash = await hashCustomerPassword(password);
+          const newCustomer = {
+            id: `cust-${Date.now()}-${Math.floor(100 + Math.random() * 900)}`,
+            name: name.trim(),
+            email: cleanEmail,
+            phone: phone.trim(),
+            passwordHash,
+            addresses: [],
+            createdAt: new Date().toISOString()
+          };
+          await onRegisterCustomer(newCustomer);
+          onTriggerToast(`Welcome to Timbells, ${newCustomer.name.split(' ')[0]} ♡`);
+          onClose();
         }
-
-        const passwordHash = await hashCustomerPassword(password);
-        const newCustomer = {
-          id: `cust-${Date.now()}-${Math.floor(100 + Math.random() * 900)}`,
-          name: name.trim(),
-          email: cleanEmail,
-          phone: phone.trim(),
-          passwordHash,
-          addresses: [],
-          createdAt: new Date().toISOString()
-        };
-
-        await onRegisterCustomer(newCustomer);
-        onTriggerToast(`Welcome to Timbells, ${newCustomer.name.split(' ')[0]} ♡`);
-        onClose();
       }
     } catch (err) {
-      setError(err?.message || 'Something went wrong. Please try again.');
+      const code = err?.code || '';
+      if (code === 'auth/email-already-in-use') {
+        setError('An account with this email already exists. Please sign in.');
+      } else if (code === 'auth/invalid-credential' || code === 'auth/wrong-password' || code === 'auth/user-not-found') {
+        setError('Invalid email or password. Please try again.');
+      } else {
+        setError(err?.message || 'Something went wrong. Please try again.');
+      }
     } finally {
       setSubmitting(false);
     }
@@ -143,7 +197,7 @@ export function CustomerAuthModal({
                 {mode === 'login' ? 'Welcome Back' : 'Create Account'}
               </h3>
               <p className="text-[11px] text-[#463832]/70">
-                Save addresses, track orders & speed up checkout
+                Save addresses, track orders &amp; speed up checkout
               </p>
             </div>
           </div>
@@ -155,14 +209,14 @@ export function CustomerAuthModal({
         <div className="grid grid-cols-2 p-1 rounded-full bg-[#E9DCCB]/45 text-xs font-semibold">
           <button
             type="button"
-            onClick={() => { setMode('login'); setError(''); }}
+            onClick={() => { setMode('login'); setError(''); setInfoMsg(''); }}
             className={`py-2.5 rounded-full transition ${mode === 'login' ? 'bg-[#463832] text-[#FFF9F2] shadow-xs' : 'text-[#463832]'}`}
           >
             Sign In
           </button>
           <button
             type="button"
-            onClick={() => { setMode('signup'); setError(''); }}
+            onClick={() => { setMode('signup'); setError(''); setInfoMsg(''); }}
             className={`py-2.5 rounded-full transition ${mode === 'signup' ? 'bg-[#463832] text-[#FFF9F2] shadow-xs' : 'text-[#463832]'}`}
           >
             Sign Up
@@ -182,10 +236,10 @@ export function CustomerAuthModal({
 
           <input
             required
-            type={mode === 'login' ? 'text' : 'email'}
+            type={mode === 'login' && !firebaseReady ? 'text' : 'email'}
             value={email}
             onChange={(e) => setEmail(e.target.value)}
-            placeholder={mode === 'login' ? 'Email or Mobile Number *' : 'Email Address *'}
+            placeholder={mode === 'login' && !firebaseReady ? 'Email or Mobile Number *' : 'Email Address *'}
             className="w-full px-4 py-3 rounded-2xl bg-white border border-[#E9DCCB]"
           />
 
@@ -217,6 +271,24 @@ export function CustomerAuthModal({
               placeholder="Confirm Password *"
               className="w-full px-4 py-3 rounded-2xl bg-white border border-[#E9DCCB]"
             />
+          )}
+
+          {mode === 'login' && (
+            <div className="text-right">
+              <button
+                type="button"
+                onClick={handleForgotPassword}
+                className="text-xs font-semibold text-[#C88F9B] hover:underline"
+              >
+                Forgot password?
+              </button>
+            </div>
+          )}
+
+          {infoMsg && (
+            <p className="text-xs text-emerald-700 bg-emerald-50 border border-emerald-200 px-3.5 py-2.5 rounded-xl">
+              {infoMsg}
+            </p>
           )}
 
           {error && (
@@ -254,7 +326,6 @@ export function CustomerAccountView({
 }) {
   const [activeTab, setActiveTab] = useState('orders');
 
-  // Profile form state
   const [profileForm, setProfileForm] = useState({
     name: currentCustomer?.name || '',
     email: currentCustomer?.email || '',
@@ -263,7 +334,6 @@ export function CustomerAccountView({
   const [newPass, setNewPass] = useState('');
   const [confirmPass, setConfirmPass] = useState('');
 
-  // Address form state
   const [showAddrForm, setShowAddrForm] = useState(false);
   const [editingAddrId, setEditingAddrId] = useState(null);
   const [addrForm, setAddrForm] = useState({
@@ -326,6 +396,7 @@ export function CustomerAccountView({
 
   const custPhoneDigits = (currentCustomer.phone || '').replace(/\D/g, '').slice(-10);
   const myOrders = orders.filter((o) => {
+    if (o.customerUid && currentCustomer.uid && o.customerUid === currentCustomer.uid) return true;
     if (o.customerId && o.customerId === currentCustomer.id) return true;
     if (o.email && currentCustomer.email && o.email.toLowerCase() === currentCustomer.email.toLowerCase()) return true;
     const orderDigits = (o.mobile || '').replace(/\D/g, '').slice(-10);
@@ -337,29 +408,37 @@ export function CustomerAccountView({
 
   const handleSaveProfile = async (e) => {
     e.preventDefault();
-    let nextHash = currentCustomer.passwordHash;
-    if (newPass) {
-      if (newPass.length < 6) {
-        onTriggerToast('New password must be at least 6 characters');
-        return;
+    try {
+      let nextHash = currentCustomer.passwordHash;
+      if (newPass) {
+        if (newPass.length < 6) {
+          onTriggerToast('New password must be at least 6 characters');
+          return;
+        }
+        if (newPass !== confirmPass) {
+          onTriggerToast('Passwords do not match');
+          return;
+        }
+        if (isFirebaseAuthConfigured()) {
+          await firebaseChangePassword(newPass);
+        } else {
+          nextHash = await hashCustomerPassword(newPass);
+        }
       }
-      if (newPass !== confirmPass) {
-        onTriggerToast('Passwords do not match');
-        return;
-      }
-      nextHash = await hashCustomerPassword(newPass);
-    }
 
-    await onUpdateCustomer({
-      ...currentCustomer,
-      name: profileForm.name.trim(),
-      email: profileForm.email.trim().toLowerCase(),
-      phone: profileForm.phone.trim(),
-      passwordHash: nextHash
-    });
-    setNewPass('');
-    setConfirmPass('');
-    onTriggerToast('Profile updated ♡');
+      await onUpdateCustomer({
+        ...currentCustomer,
+        name: profileForm.name.trim(),
+        email: profileForm.email.trim().toLowerCase(),
+        phone: profileForm.phone.trim(),
+        ...(nextHash ? { passwordHash: nextHash } : {})
+      });
+      setNewPass('');
+      setConfirmPass('');
+      onTriggerToast('Profile updated ♡');
+    } catch (err) {
+      onTriggerToast(err?.message || 'Could not update profile');
+    }
   };
 
   const handleSaveAddress = async (e) => {
@@ -418,7 +497,7 @@ export function CustomerAccountView({
             <span className="text-[11px] uppercase tracking-[0.2em] text-[#C88F9B] font-semibold">My Account</span>
             <h1 className="font-serif-editorial text-2xl sm:text-3xl font-semibold">{currentCustomer.name}</h1>
             <p className="text-xs text-[#463832]/75">
-              {currentCustomer.email} • {currentCustomer.phone}
+              {currentCustomer.email} {currentCustomer.phone ? `• ${currentCustomer.phone}` : ''}
             </p>
           </div>
         </div>
@@ -463,7 +542,7 @@ export function CustomerAccountView({
               <ShoppingBag className="w-10 h-10 text-[#C88F9B] mx-auto" />
               <h3 className="font-serif-editorial text-2xl font-semibold">No orders placed yet</h3>
               <p className="text-xs text-[#463832]/75">
-                Any orders you place while signed in (or using your saved email/phone) will appear right here.
+                Any orders you place while signed in will appear right here.
               </p>
               <button
                 onClick={() => onNavigate('shop', { category: 'All' })}
@@ -681,7 +760,7 @@ export function CustomerAccountView({
 
       {activeTab === 'profile' && (
         <form onSubmit={handleSaveProfile} className="bg-white rounded-3xl border border-[#E9DCCB] p-6 sm:p-8 max-w-2xl space-y-4 text-xs sm:text-sm">
-          <h2 className="font-serif-editorial text-2xl font-semibold">Profile & Security</h2>
+          <h2 className="font-serif-editorial text-2xl font-semibold">Profile &amp; Security</h2>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div className="sm:col-span-2">
               <label className="text-xs font-semibold block mb-1">Full Name</label>
@@ -696,10 +775,11 @@ export function CustomerAccountView({
               <label className="text-xs font-semibold block mb-1">Email Address</label>
               <input
                 required
+                disabled={isFirebaseAuthConfigured()}
                 type="email"
                 value={profileForm.email}
                 onChange={(e) => setProfileForm({ ...profileForm, email: e.target.value })}
-                className="w-full px-4 py-3 rounded-2xl bg-[#FFF9F2] border border-[#E9DCCB]"
+                className="w-full px-4 py-3 rounded-2xl bg-[#FFF9F2] border border-[#E9DCCB] disabled:opacity-60"
               />
             </div>
             <div>

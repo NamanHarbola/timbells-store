@@ -13,6 +13,24 @@ import {
   User, RefreshCw, AlertTriangle, MapPin
 } from 'lucide-react';
 import { CustomerAuthModal, CustomerAccountView } from './CustomerAccount.jsx';
+import {
+  ADMIN_EMAIL,
+  isFirebaseAuthConfigured,
+  isAdminUser,
+  subscribeToAuth,
+  firebaseSignIn,
+  firebaseSignOut,
+  firebaseResetPassword,
+  firebaseChangePassword,
+  pullPublicStore,
+  pullAdminStore,
+  pullCustomerAccountData,
+  saveCustomerProfileToFirebase,
+  createOrderInFirebase,
+  createCustomEnquiryInFirebase,
+  createReviewInFirebase,
+  pushAdminStoreToFirebase
+} from './firebase.js';
 
 // Compatible Instagram Icon SVG (works across all lucide-react versions including v1+)
 function InstagramIcon({ className = 'w-4 h-4' }) {
@@ -1409,7 +1427,27 @@ export default function App() {
       setCustomers(savedCustomers || {});
       setCurrentCustomerId(savedCustomerId || null);
 
-      if (mergedPublished.firebaseDatabaseUrl) {
+      if (isFirebaseAuthConfigured()) {
+        setCloudSyncStatus('syncing');
+        try {
+          const pullResult = await pullPublicStore();
+          if (active) {
+            if (pullResult.ok && pullResult.data && Object.keys(pullResult.data).length > 0) {
+              applyCloudSnapshot(pullResult.data);
+              setCloudSyncStatus('synced');
+              setCloudSyncError('');
+            } else {
+              setCloudSyncStatus('empty');
+              setCloudSyncError('Firebase is connected, but no store data has been pushed yet.');
+            }
+          }
+        } catch (err) {
+          if (active) {
+            setCloudSyncStatus('error');
+            setCloudSyncError(err?.message || 'Unable to reach Firebase Realtime Database.');
+          }
+        }
+      } else if (mergedPublished.firebaseDatabaseUrl) {
         setCloudSyncStatus('syncing');
         const pullResult = await CloudSyncService.pullStoreFromFirebase(mergedPublished.firebaseDatabaseUrl);
         if (active) {
@@ -1447,6 +1485,32 @@ export default function App() {
   useEffect(() => { if (hydrated) StorageService.setState('currentCustomerId', currentCustomerId); }, [currentCustomerId, hydrated]);
 
   const syncNowToCloud = async (overrideData = {}, { full = false } = {}) => {
+    if (isFirebaseAuthConfigured()) {
+      try {
+        setCloudSyncStatus('syncing');
+        setCloudSyncError('');
+        const hasOverrides = Object.keys(overrideData).length > 0;
+        const payload = (full || !hasOverrides)
+          ? {
+              products: overrideData.products ?? products,
+              categories: overrideData.categories ?? categories,
+              orders: overrideData.orders ?? orders,
+              customEnquiries: overrideData.customEnquiries ?? customEnquiries,
+              instagramPosts: overrideData.instagramPosts ?? instagramPosts,
+              reviews: overrideData.reviews ?? reviews,
+              publishedConfig: overrideData.publishedConfig ?? publishedConfig
+            }
+          : overrideData;
+        await pushAdminStoreToFirebase(payload);
+        setCloudSyncStatus('synced');
+        return { ok: true };
+      } catch (err) {
+        setCloudSyncStatus('error');
+        setCloudSyncError(err.message);
+        return { ok: false, error: err.message };
+      }
+    }
+
     const dbUrl = overrideData.publishedConfig?.firebaseDatabaseUrl ?? publishedConfig.firebaseDatabaseUrl;
     if (!dbUrl) return { ok: false, error: 'Add your Firebase Realtime Database URL in Website Settings first.' };
     try {
@@ -1477,6 +1541,32 @@ export default function App() {
   };
 
   const pullLatestFromCloud = async (customUrl) => {
+    if (isFirebaseAuthConfigured()) {
+      setCloudSyncStatus('syncing');
+      try {
+        const pubRes = await pullPublicStore();
+        let hasData = Boolean(pubRes.data && Object.keys(pubRes.data).length > 0);
+        if (hasData) applyCloudSnapshot(pubRes.data);
+        if (isAdminAuthenticated) {
+          const admRes = await pullAdminStore();
+          if (admRes.ok) {
+            skipAutoSyncRef.current = true;
+            if (admRes.orders?.length) setOrders(admRes.orders);
+            if (admRes.customEnquiries?.length) setCustomEnquiries(admRes.customEnquiries);
+            if (admRes.customers && Object.keys(admRes.customers).length) setCustomers(admRes.customers);
+            hasData = true;
+          }
+        }
+        setCloudSyncStatus(hasData ? 'synced' : 'empty');
+        setCloudSyncError(hasData ? '' : 'Firebase is connected, but no store data has been pushed yet.');
+        return { ok: true, hasData };
+      } catch (err) {
+        setCloudSyncStatus('error');
+        setCloudSyncError(err.message);
+        return { ok: false, error: err.message };
+      }
+    }
+
     const dbUrl = customUrl || publishedConfig.firebaseDatabaseUrl;
     if (!dbUrl) return { ok: false, error: 'Missing Firebase Realtime Database URL.' };
     setCloudSyncStatus('syncing');
@@ -1605,11 +1695,61 @@ export default function App() {
     adminCredentials
   ]);
 
+  useEffect(() => {
+    if (!isFirebaseAuthConfigured()) return;
+    const unsub = subscribeToAuth(async (user) => {
+      if (!user) {
+        setCurrentCustomerId(null);
+        setIsAdminAuthenticated(false);
+        return;
+      }
+      if (isAdminUser(user)) {
+        setIsAdminAuthenticated(true);
+        try {
+          const adm = await pullAdminStore();
+          if (adm.ok) {
+            skipAutoSyncRef.current = true;
+            if (adm.orders?.length) setOrders(adm.orders);
+            if (adm.customEnquiries?.length) setCustomEnquiries(adm.customEnquiries);
+            if (adm.customers) setCustomers(adm.customers);
+          }
+        } catch (err) {
+          console.warn('Admin data load failed:', err);
+        }
+      } else {
+        setIsAdminAuthenticated(false);
+        try {
+          const { profile, orders: custOrders } = await pullCustomerAccountData(user.uid);
+          const resolvedProfile = profile || {
+            id: user.uid,
+            uid: user.uid,
+            name: user.displayName || user.email?.split('@')[0] || 'Customer',
+            email: user.email || '',
+            phone: '',
+            addresses: []
+          };
+          setCustomers((prev) => ({ ...prev, [user.uid]: resolvedProfile }));
+          setCurrentCustomerId(user.uid);
+          if (custOrders?.length) {
+            setOrders((prev) => {
+              const byId = new Map(prev.map((o) => [o.id, o]));
+              custOrders.forEach((o) => byId.set(o.id, o));
+              return Array.from(byId.values());
+            });
+          }
+        } catch (err) {
+          console.warn('Customer profile load failed:', err);
+        }
+      }
+    });
+    return () => unsub();
+  }, []);
+
   const handleRegisterCustomer = async (newCustomer) => {
     const nextCustomers = { ...customers, [newCustomer.id]: newCustomer };
     setCustomers(nextCustomers);
     setCurrentCustomerId(newCustomer.id);
-    if (publishedConfig.firebaseDatabaseUrl) {
+    if (!isFirebaseAuthConfigured() && publishedConfig.firebaseDatabaseUrl) {
       try {
         await CloudSyncService.pushCustomerToFirebase(publishedConfig.firebaseDatabaseUrl, newCustomer);
       } catch (err) {
@@ -1621,7 +1761,13 @@ export default function App() {
   const handleUpdateCustomer = async (updatedCustomer) => {
     const nextCustomers = { ...customers, [updatedCustomer.id]: updatedCustomer };
     setCustomers(nextCustomers);
-    if (publishedConfig.firebaseDatabaseUrl) {
+    if (isFirebaseAuthConfigured() && updatedCustomer.uid) {
+      try {
+        await saveCustomerProfileToFirebase(updatedCustomer.uid, updatedCustomer);
+      } catch (err) {
+        console.warn('Customer update cloud sync failed:', err);
+      }
+    } else if (publishedConfig.firebaseDatabaseUrl) {
       try {
         await CloudSyncService.pushCustomerToFirebase(publishedConfig.firebaseDatabaseUrl, updatedCustomer);
       } catch (err) {
@@ -1630,7 +1776,10 @@ export default function App() {
     }
   };
 
-  const handleCustomerLogout = () => {
+  const handleCustomerLogout = async () => {
+    if (isFirebaseAuthConfigured()) {
+      await firebaseSignOut();
+    }
     setCurrentCustomerId(null);
     triggerFlowerToast('Signed out of your account');
   };
@@ -1971,10 +2120,12 @@ export default function App() {
             onOpenProduct={(id) => navigateTo('product', { productId: id })}
             onNavigate={navigateTo}
             onOpenReel={setActiveReelModal}
-            onSubmitCustomOrder={(enquiry) => {
+            onSubmitCustomOrder={async (enquiry) => {
               const updated = [enquiry, ...customEnquiries];
               setCustomEnquiries(updated);
-              if (publishedConfig.firebaseDatabaseUrl) {
+              if (isFirebaseAuthConfigured()) {
+                try { await createCustomEnquiryInFirebase(enquiry); } catch (err) { console.warn(err); }
+              } else if (publishedConfig.firebaseDatabaseUrl) {
                 syncNowToCloud({ customEnquiries: updated });
               }
             }}
@@ -2021,10 +2172,14 @@ export default function App() {
             onAddToCart={addToCart}
             onOpenProduct={(id) => navigateTo('product', { productId: id })}
             onNavigate={navigateTo}
-            onSubmitReview={(newRev) => {
+            onSubmitReview={async (newRev) => {
               const updated = [newRev, ...reviews];
               setReviews(updated);
-              if (publishedConfig.firebaseDatabaseUrl) syncNowToCloud({ reviews: updated });
+              if (isFirebaseAuthConfigured()) {
+                try { await createReviewInFirebase(newRev); } catch (err) { console.warn(err); }
+              } else if (publishedConfig.firebaseDatabaseUrl) {
+                syncNowToCloud({ reviews: updated });
+              }
               triggerFlowerToast('Thank you! Your review has been sent for approval ♡');
             }}
           />
@@ -2035,10 +2190,14 @@ export default function App() {
             <CustomOrderSection
               whatsappNumber={publishedConfig.whatsappNumber}
               whatsappDisplay={publishedConfig.whatsappDisplay}
-              onSubmitCustomOrder={(enquiry) => {
+              onSubmitCustomOrder={async (enquiry) => {
                 const updated = [enquiry, ...customEnquiries];
                 setCustomEnquiries(updated);
-                if (publishedConfig.firebaseDatabaseUrl) syncNowToCloud({ customEnquiries: updated });
+                if (isFirebaseAuthConfigured()) {
+                  try { await createCustomEnquiryInFirebase(enquiry); } catch (err) { console.warn(err); }
+                } else if (publishedConfig.firebaseDatabaseUrl) {
+                  syncNowToCloud({ customEnquiries: updated });
+                }
               }}
               onTriggerToast={triggerFlowerToast}
             />
@@ -2079,7 +2238,10 @@ export default function App() {
               try { sessionStorage.setItem('timbells_admin_auth', 'true'); } catch {}
               triggerFlowerToast('Welcome to Timbells Studio Control Panel ♡');
             }}
-            onLogout={() => {
+            onLogout={async () => {
+              if (isFirebaseAuthConfigured()) {
+                await firebaseSignOut();
+              }
               setIsAdminAuthenticated(false);
               try { sessionStorage.removeItem('timbells_admin_auth'); } catch {}
             }}
@@ -2336,15 +2498,25 @@ export default function App() {
           }}
           onClose={() => setCheckoutModalOpen(false)}
           onOrderPlaced={async (newOrder) => {
-            const updated = [newOrder, ...orders];
+            const orderWithUid = {
+              ...newOrder,
+              customerUid: currentCustomer?.uid || null
+            };
+            const updated = [orderWithUid, ...orders];
             setOrders(updated);
             setCart([]);
-            if (publishedConfig.firebaseDatabaseUrl) {
+            if (isFirebaseAuthConfigured()) {
+              try {
+                await createOrderInFirebase(orderWithUid);
+              } catch (err) {
+                console.warn('Order cloud sync failed:', err);
+              }
+            } else if (publishedConfig.firebaseDatabaseUrl) {
               try {
                 const res = await CloudSyncService.appendArrayItemToFirebase(
                   publishedConfig.firebaseDatabaseUrl,
                   'orders',
-                  newOrder,
+                  orderWithUid,
                   updated
                 );
                 if (res?.data) setOrders(res.data);
@@ -4254,12 +4426,28 @@ function AdminControlCenter({
     adminCredentials?.email === DEFAULT_ADMIN_CREDS.email &&
     adminCredentials?.password === DEFAULT_ADMIN_CREDS.password;
 
-  const handleAuthSubmit = (e) => {
+  const handleAuthSubmit = async (e) => {
     e.preventDefault();
+    setLoginError('');
+    if (isFirebaseAuthConfigured()) {
+      try {
+        const user = await firebaseSignIn(emailInput.trim(), passInput);
+        if (!isAdminUser(user)) {
+          await firebaseSignOut();
+          setLoginError(`Signed in, but "${user.email}" is not authorized as Admin (${ADMIN_EMAIL}).`);
+          return;
+        }
+        setPassInput('');
+        onLogin();
+      } catch (err) {
+        setLoginError(err?.message || 'Incorrect Admin Email or Password.');
+      }
+      return;
+    }
+
     const expectedEmail = (adminCredentials?.email || DEFAULT_ADMIN_CREDS.email).trim().toLowerCase();
     const expectedPass = adminCredentials?.password || DEFAULT_ADMIN_CREDS.password;
     if (emailInput.trim().toLowerCase() === expectedEmail && passInput === expectedPass) {
-      setLoginError('');
       setPassInput('');
       onLogin();
     } else {
@@ -4279,9 +4467,14 @@ function AdminControlCenter({
             <p className="text-xs text-[#463832]/75">Sign in with your Admin ID & Password</p>
           </div>
 
-          {isDefaultCredentialsActive && (
+          {isFirebaseAuthConfigured() ? (
+            <div className="p-4 rounded-2xl bg-[#A8B5A0]/20 border border-[#A8B5A0] text-xs space-y-1">
+              <p className="font-semibold text-[#463832]">Firebase Authentication Active</p>
+              <p className="text-[#463832]/80">Sign in with your authorized Admin account ({ADMIN_EMAIL}).</p>
+            </div>
+          ) : isDefaultCredentialsActive && (
             <div className="p-4 rounded-2xl bg-[#FFF9F2] border border-[#E9DCCB] text-xs space-y-1">
-              <p className="font-semibold text-[#C88F9B]">Default Starter Login (Changeable in Settings):</p>
+              <p className="font-semibold text-[#C88F9B]">Default Starter Login (Add VITE_FIREBASE_API_KEY for Production):</p>
               <p>Email: <code className="font-mono font-bold">admin@timbells.in</code></p>
               <p>Password: <code className="font-mono font-bold">timbells2026</code></p>
             </div>
@@ -5761,6 +5954,17 @@ function AdminControlCenter({
                     }
                     if (newAdminPass !== confirmAdminPass) {
                       onTriggerToast('Passwords do not match — please re-enter');
+                      return;
+                    }
+                    if (isFirebaseAuthConfigured()) {
+                      try {
+                        await firebaseChangePassword(newAdminPass);
+                        setNewAdminPass('');
+                        setConfirmAdminPass('');
+                        onTriggerToast('Admin password updated securely in Firebase Auth ♡');
+                      } catch (err) {
+                        onTriggerToast(err?.message || 'Sign out & back in before changing password.');
+                      }
                       return;
                     }
                     const nextCreds = { email: newAdminEmail.trim(), password: newAdminPass };

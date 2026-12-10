@@ -1,0 +1,49 @@
+{
+  "rules": {
+    "timbells_store": {
+      "products": {
+        ".read": true,
+        ".write": "auth != null && auth.token.email == 's.aastha64@gmail.com'"
+      },
+      "categories": {
+        ".read": true,
+        ".write": "auth != null && auth.token.email == 's.aastha64@gmail.com'"
+      },
+      "instagramPosts": {
+        ".read": true,
+        ".write": "auth != null && auth.token.email == 's.aastha64@gmail.com'"
+      },
+      "publishedConfig": {
+        ".read": true,
+        ".write": "auth != null && auth.token.email == 's.aastha64@gmail.com'"
+      },
+      "reviews": {
+        ".read": true,
+        "$reviewId": {
+          ".write": "!data.exists() || (auth != null && auth.token.email == 's.aastha64@gmail.com')"
+        }
+      },
+      "customEnquiries": {
+        ".read": "auth != null && auth.token.email == 's.aastha64@gmail.com'",
+        "$enquiryId": {
+          ".write": "!data.exists() || (auth != null && auth.token.email == 's.aastha64@gmail.com')"
+        }
+      },
+      "orders": {
+        ".read": "auth != null && auth.token.email == 's.aastha64@gmail.com'",
+        ".indexOn": ["customerUid"],
+        "$orderId": {
+          ".read": "auth != null && (data.child('customerUid').val() == auth.uid || auth.token.email == 's.aastha64@gmail.com')",
+          ".write": "!data.exists() || (auth != null && auth.token.email == 's.aastha64@gmail.com')"
+        }
+      },
+      "customers": {
+        ".read": "auth != null && auth.token.email == 's.aastha64@gmail.com'",
+        "$uid": {
+          ".read": "auth != null && (auth.uid == $uid || auth.token.email == 's.aastha64@gmail.com')",
+          ".write": "auth != null && (auth.uid == $uid || auth.token.email == 's.aastha64@gmail.com')"
+        }
+      }
+    }
+  }
+}
