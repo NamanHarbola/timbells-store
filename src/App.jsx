@@ -2129,6 +2129,17 @@ export default function App() {
                 syncNowToCloud({ customEnquiries: updated });
               }
             }}
+            onSubmitReview={async (newRev) => {
+              const updated = [newRev, ...reviews];
+              setReviews(updated);
+              if (isFirebaseAuthConfigured()) {
+                try { await createReviewInFirebase(newRev); } catch (err) { console.warn(err); }
+              } else if (publishedConfig.firebaseDatabaseUrl) {
+                syncNowToCloud({ reviews: updated });
+              }
+              triggerFlowerToast('Thank you! Your review has been sent for approval ♡');
+            }}
+            currentCustomerName={currentCustomer?.name || ''}
             onTriggerToast={triggerFlowerToast}
           />
         )}
@@ -2578,11 +2589,22 @@ function HomeView({
   onNavigate,
   onOpenReel,
   onSubmitCustomOrder,
+  onSubmitReview,
+  currentCustomerName = '',
   onTriggerToast,
   isPreviewMode = false
 }) {
   const [newsletterEmail, setNewsletterEmail] = useState('');
   const [newsletterSubscribed, setNewsletterSubscribed] = useState(false);
+  const [showReviewForm, setShowReviewForm] = useState(false);
+  const [homeRevName, setHomeRevName] = useState(currentCustomerName || '');
+  const [homeRevRating, setHomeRevRating] = useState(5);
+  const [homeRevComment, setHomeRevComment] = useState('');
+  const [homeRevProductId, setHomeRevProductId] = useState('');
+
+  useEffect(() => {
+    if (currentCustomerName && !homeRevName) setHomeRevName(currentCustomerName);
+  }, [currentCustomerName]);
 
   const featuredProducts = useMemo(() => {
     const count = Number(siteConfig.featuredProductCount || 8);
@@ -2936,14 +2958,94 @@ function HomeView({
       {!isPreviewMode && (
         <section className="py-16 px-4 sm:px-6 lg:px-8 bg-[#E9DCCB]/35 border-t border-[#E9DCCB]">
           <div className="max-w-7xl mx-auto space-y-16">
-            {reviews.length > 0 && (
-              <div>
-                <div className="text-center max-w-xl mx-auto mb-10">
-                  <span className="text-xs uppercase tracking-[0.22em] text-[#C88F9B] font-semibold">Kind Words</span>
-                  <h2 className="font-serif-editorial text-3xl sm:text-4xl font-semibold mt-1">
-                    Notes from Happy Hearts
-                  </h2>
+            <div>
+              <div className="text-center max-w-xl mx-auto mb-8 space-y-3">
+                <span className="text-xs uppercase tracking-[0.22em] text-[#C88F9B] font-semibold">Kind Words</span>
+                <h2 className="font-serif-editorial text-3xl sm:text-4xl font-semibold">
+                  Notes from Happy Hearts
+                </h2>
+                {onSubmitReview && (
+                  <div>
+                    <button
+                      type="button"
+                      onClick={() => setShowReviewForm((prev) => !prev)}
+                      className="px-6 py-2.5 rounded-full bg-[#463832] hover:bg-[#2f2521] text-[#FFF9F2] text-xs font-semibold uppercase tracking-widest shadow-xs transition inline-flex items-center gap-1.5"
+                    >
+                      <Star className="w-3.5 h-3.5 text-[#F5DDE0]" />
+                      <span>{showReviewForm ? 'Close Review Form' : 'Write a Review'}</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {showReviewForm && onSubmitReview && (
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (!homeRevName.trim() || !homeRevComment.trim()) return;
+                    const chosenProduct = products.find((p) => p.id === homeRevProductId);
+                    onSubmitReview({
+                      id: `rev-${Date.now()}`,
+                      productId: chosenProduct ? chosenProduct.id : 'general',
+                      productName: chosenProduct ? chosenProduct.name : 'Timbells Boutique',
+                      customerName: homeRevName.trim(),
+                      rating: homeRevRating,
+                      comment: homeRevComment.trim(),
+                      date: new Date().toISOString().slice(0, 10),
+                      approved: false
+                    });
+                    setHomeRevComment('');
+                    setShowReviewForm(false);
+                  }}
+                  className="max-w-xl mx-auto mb-10 bg-[#FFF9F2] p-6 sm:p-8 rounded-3xl border border-[#E9DCCB] space-y-4 shadow-sm"
+                >
+                  <h3 className="font-serif-editorial text-2xl font-semibold">Share Your Experience ♡</h3>
+                  <div className="flex items-center gap-1.5">
+                    {[1, 2, 3, 4, 5].map((star) => (
+                      <button key={star} type="button" onClick={() => setHomeRevRating(star)} className="p-1">
+                        <Star className={`w-5 h-5 ${star <= homeRevRating ? 'text-[#C88F9B] fill-current' : 'text-[#E9DCCB]'}`} />
+                      </button>
+                    ))}
+                    <span className="text-xs text-[#463832]/70 ml-2">{homeRevRating}/5 Stars</span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs sm:text-sm">
+                    <input
+                      required
+                      value={homeRevName}
+                      onChange={(e) => setHomeRevName(e.target.value)}
+                      placeholder="Your Name *"
+                      className="px-4 py-3 rounded-2xl bg-white border border-[#E9DCCB]"
+                    />
+                    <select
+                      value={homeRevProductId}
+                      onChange={(e) => setHomeRevProductId(e.target.value)}
+                      className="px-4 py-3 rounded-2xl bg-white border border-[#E9DCCB]"
+                    >
+                      <option value="">General Store Experience</option>
+                      {products.map((p) => (
+                        <option key={p.id} value={p.id}>{p.name}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <textarea
+                    required
+                    rows={3}
+                    value={homeRevComment}
+                    onChange={(e) => setHomeRevComment(e.target.value)}
+                    placeholder="What did you love about your handmade piece?"
+                    className="w-full px-4 py-3 rounded-2xl bg-white border border-[#E9DCCB] text-xs sm:text-sm"
+                  />
+                  <button type="submit" className="px-7 py-3 rounded-full bg-[#463832] text-[#FFF9F2] text-xs font-semibold uppercase tracking-widest">
+                    Submit Review
+                  </button>
+                </form>
+              )}
+
+              {reviews.length === 0 ? (
+                <div className="max-w-xl mx-auto bg-[#FFF9F2] p-8 rounded-3xl border border-[#E9DCCB] text-center text-xs sm:text-sm text-[#463832]/75">
+                  No reviews published yet — be the first to share a kind word about Timbells ♡
                 </div>
+              ) : (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                   {reviews.slice(0, 4).map((rev) => (
                     <div key={rev.id} className="bg-[#FFF9F2] p-6 sm:p-8 rounded-3xl border border-[#E9DCCB] shadow-xs">
@@ -2962,8 +3064,8 @@ function HomeView({
                     </div>
                   ))}
                 </div>
-              </div>
-            )}
+              )}
+            </div>
 
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
               <div className="bg-[#F5DDE0]/55 rounded-3xl p-8 sm:p-10 border border-[#C88F9B]/30 flex flex-col justify-between">
