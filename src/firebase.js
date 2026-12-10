@@ -161,14 +161,20 @@ export async function pullAdminStore() {
 
 export async function pullCustomerAccountData(uid) {
   const { db } = ensureFirebase();
-  if (!db || !uid) return { profile: null, orders: [] };
-  const [profileSnap, ordersSnap] = await Promise.all([
+  if (!db || !uid) return { profile: null, orders: [], customEnquiries: [] };
+  const [profileRes, ordersRes, enquiriesRes] = await Promise.allSettled([
     get(ref(db, `timbells_store/customers/${uid}`)),
-    get(query(ref(db, 'timbells_store/orders'), orderByChild('customerUid'), equalTo(uid)))
+    get(query(ref(db, 'timbells_store/orders'), orderByChild('customerUid'), equalTo(uid))),
+    get(query(ref(db, 'timbells_store/customEnquiries'), orderByChild('customerUid'), equalTo(uid)))
   ]);
-  const profile = profileSnap.val() || null;
-  const orders = mapOrArrayToArray(ordersSnap.val()).sort((a, b) => (b.date || '').localeCompare(a.date || ''));
-  return { profile, orders };
+  const profile = profileRes.status === 'fulfilled' ? (profileRes.value.val() || null) : null;
+  const orders = ordersRes.status === 'fulfilled'
+    ? mapOrArrayToArray(ordersRes.value.val()).sort((a, b) => (b.date || '').localeCompare(a.date || ''))
+    : [];
+  const customEnquiries = enquiriesRes.status === 'fulfilled'
+    ? mapOrArrayToArray(enquiriesRes.value.val()).sort((a, b) => (b.date || '').localeCompare(a.date || ''))
+    : [];
+  return { profile, orders, customEnquiries };
 }
 
 export async function saveCustomerProfileToFirebase(uid, profile) {

@@ -1719,7 +1719,7 @@ export default function App() {
       } else {
         setIsAdminAuthenticated(false);
         try {
-          const { profile, orders: custOrders } = await pullCustomerAccountData(user.uid);
+          const { profile, orders: custOrders, customEnquiries: custEnquiries } = await pullCustomerAccountData(user.uid);
           const resolvedProfile = profile || {
             id: user.uid,
             uid: user.uid,
@@ -1734,6 +1734,13 @@ export default function App() {
             setOrders((prev) => {
               const byId = new Map(prev.map((o) => [o.id, o]));
               custOrders.forEach((o) => byId.set(o.id, o));
+              return Array.from(byId.values());
+            });
+          }
+          if (custEnquiries?.length) {
+            setCustomEnquiries((prev) => {
+              const byId = new Map(prev.map((e) => [e.id, e]));
+              custEnquiries.forEach((e) => byId.set(e.id, e));
               return Array.from(byId.values());
             });
           }
@@ -2139,7 +2146,12 @@ export default function App() {
               }
               triggerFlowerToast('Thank you! Your review has been sent for approval ♡');
             }}
-            currentCustomerName={currentCustomer?.name || ''}
+            currentCustomer={currentCustomer}
+            onOpenAuthModal={(mode = 'login') => setCustomerAuthModal({ mode })}
+            onTrackQuote={(quoteId) => {
+              setTrackOrderPrefill(quoteId);
+              navigateTo('track');
+            }}
             onTriggerToast={triggerFlowerToast}
           />
         )}
@@ -2201,6 +2213,12 @@ export default function App() {
             <CustomOrderSection
               whatsappNumber={publishedConfig.whatsappNumber}
               whatsappDisplay={publishedConfig.whatsappDisplay}
+              currentCustomer={currentCustomer}
+              onOpenAuthModal={(mode = 'login') => setCustomerAuthModal({ mode })}
+              onTrackQuote={(quoteId) => {
+                setTrackOrderPrefill(quoteId);
+                navigateTo('track');
+              }}
               onSubmitCustomOrder={async (enquiry) => {
                 const updated = [enquiry, ...customEnquiries];
                 setCustomEnquiries(updated);
@@ -2216,13 +2234,19 @@ export default function App() {
         )}
 
         {activePage === 'track' && (
-          <OrderTrackingView orders={orders} whatsappDisplay={publishedConfig.whatsappDisplay} initialQuery={trackOrderPrefill} />
+          <OrderTrackingView
+            orders={orders}
+            customEnquiries={customEnquiries}
+            whatsappDisplay={publishedConfig.whatsappDisplay}
+            initialQuery={trackOrderPrefill}
+          />
         )}
 
         {activePage === 'account' && (
           <CustomerAccountView
             currentCustomer={currentCustomer}
             orders={orders}
+            customEnquiries={customEnquiries}
             onOpenAuthModal={(mode = 'login') => setCustomerAuthModal({ mode })}
             onUpdateCustomer={handleUpdateCustomer}
             onLogout={handleCustomerLogout}
@@ -2590,14 +2614,17 @@ function HomeView({
   onOpenReel,
   onSubmitCustomOrder,
   onSubmitReview,
-  currentCustomerName = '',
+  currentCustomer = null,
+  onOpenAuthModal,
+  onTrackQuote,
   onTriggerToast,
   isPreviewMode = false
 }) {
+  const currentCustomerName = currentCustomer?.name || '';
   const [newsletterEmail, setNewsletterEmail] = useState('');
   const [newsletterSubscribed, setNewsletterSubscribed] = useState(false);
   const [showReviewForm, setShowReviewForm] = useState(false);
-  const [homeRevName, setHomeRevName] = useState(currentCustomerName || '');
+  const [homeRevName, setHomeRevName] = useState(currentCustomerName);
   const [homeRevRating, setHomeRevRating] = useState(5);
   const [homeRevComment, setHomeRevComment] = useState('');
   const [homeRevProductId, setHomeRevProductId] = useState('');
@@ -2891,6 +2918,9 @@ function HomeView({
           <CustomOrderSection
             whatsappNumber={siteConfig.whatsappNumber}
             whatsappDisplay={siteConfig.whatsappDisplay}
+            currentCustomer={currentCustomer}
+            onOpenAuthModal={onOpenAuthModal}
+            onTrackQuote={onTrackQuote}
             onSubmitCustomOrder={onSubmitCustomOrder}
             onTriggerToast={onTriggerToast}
           />
@@ -3718,11 +3748,19 @@ function ProductDetailView({
   );
 }
 
-function CustomOrderSection({ whatsappNumber, whatsappDisplay, onSubmitCustomOrder, onTriggerToast }) {
+function CustomOrderSection({
+  whatsappNumber,
+  whatsappDisplay,
+  currentCustomer = null,
+  onOpenAuthModal,
+  onTrackQuote,
+  onSubmitCustomOrder,
+  onTriggerToast
+}) {
   const [form, setForm] = useState({
-    customerName: '',
-    whatsapp: '',
-    email: '',
+    customerName: currentCustomer?.name || '',
+    whatsapp: currentCustomer?.phone || '',
+    email: currentCustomer?.email || '',
     productType: 'Custom flower bouquets',
     colors: '',
     quantity: '1',
@@ -3732,6 +3770,17 @@ function CustomOrderSection({ whatsappNumber, whatsappDisplay, onSubmitCustomOrd
     referenceImage: ''
   });
   const [submittedConfirmation, setSubmittedConfirmation] = useState(null);
+
+  useEffect(() => {
+    if (currentCustomer) {
+      setForm((prev) => ({
+        ...prev,
+        customerName: prev.customerName || currentCustomer.name || '',
+        whatsapp: prev.whatsapp || currentCustomer.phone || '',
+        email: prev.email || currentCustomer.email || ''
+      }));
+    }
+  }, [currentCustomer]);
 
   const customTypes = [
     'Custom flower bouquets',
@@ -3746,6 +3795,11 @@ function CustomOrderSection({ whatsappNumber, whatsappDisplay, onSubmitCustomOrd
 
   const handleSubmit = (e) => {
     e.preventDefault();
+    if (!currentCustomer) {
+      onTriggerToast('Please Sign In or Create an Account to save & track your custom quote ♡');
+      if (onOpenAuthModal) onOpenAuthModal('signup');
+      return;
+    }
     if (!form.customerName.trim() || !form.whatsapp.trim() || !form.description.trim()) {
       onTriggerToast('Please fill in your name, WhatsApp number, and idea details.');
       return;
@@ -3754,6 +3808,8 @@ function CustomOrderSection({ whatsappNumber, whatsappDisplay, onSubmitCustomOrd
     const enquiryId = `CST-${Math.floor(210 + Math.random() * 780)}`;
     const record = {
       id: enquiryId,
+      customerUid: currentCustomer?.uid || null,
+      customerId: currentCustomer?.id || null,
       ...form,
       status: 'New Enquiry',
       date: new Date().toISOString().slice(0, 10)
@@ -3829,6 +3885,15 @@ function CustomOrderSection({ whatsappNumber, whatsappDisplay, onSubmitCustomOrd
               >
                 <MessageCircle className="w-4 h-4" /> Open WhatsApp Chat
               </a>
+              {onTrackQuote && (
+                <button
+                  type="button"
+                  onClick={() => onTrackQuote(submittedConfirmation.id)}
+                  className="px-5 py-3 rounded-full border border-[#463832] text-xs font-semibold uppercase tracking-widest"
+                >
+                  Track Quote Status
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => setSubmittedConfirmation(null)}
@@ -3839,7 +3904,32 @@ function CustomOrderSection({ whatsappNumber, whatsappDisplay, onSubmitCustomOrd
             </div>
           </div>
         ) : (
-          <form onSubmit={handleSubmit} className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs sm:text-sm">
+          <div className="space-y-4">
+            {!currentCustomer && (
+              <div className="p-4 rounded-2xl bg-white border border-[#C88F9B]/40 flex flex-wrap items-center justify-between gap-3 text-xs">
+                <div className="flex items-center gap-2.5 text-[#463832]">
+                  <User className="w-4 h-4 text-[#C88F9B] shrink-0" />
+                  <span><strong>Sign in or create an account</strong> to send a custom quote and track its live status in your profile.</span>
+                </div>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => onOpenAuthModal && onOpenAuthModal('login')}
+                    className="px-4 py-2 rounded-full border border-[#463832] font-semibold"
+                  >
+                    Sign In
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onOpenAuthModal && onOpenAuthModal('signup')}
+                    className="px-4 py-2 rounded-full bg-[#463832] text-[#FFF9F2] font-semibold"
+                  >
+                    Sign Up
+                  </button>
+                </div>
+              </div>
+            )}
+            <form onSubmit={handleSubmit} className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs sm:text-sm">
             <div>
               <label className="font-semibold block mb-1">Your Name *</label>
               <input required value={form.customerName} onChange={(e) => setForm({ ...form, customerName: e.target.value })} placeholder="e.g. Riya Sharma" className="w-full px-4 py-3 rounded-2xl bg-white border border-[#E9DCCB]" />
@@ -3888,33 +3978,49 @@ function CustomOrderSection({ whatsappNumber, whatsappDisplay, onSubmitCustomOrd
             <div className="md:col-span-2 pt-2 text-center">
               <button type="submit" className="w-full sm:w-auto px-10 py-4 rounded-full bg-[#463832] hover:bg-[#2f2521] text-[#FFF9F2] text-xs sm:text-sm font-semibold uppercase tracking-[0.14em] shadow-md inline-flex items-center justify-center gap-2 transition">
                 <Send className="w-4 h-4 text-[#F5DDE0]" />
-                <span>Send Custom Idea via WhatsApp</span>
+                <span>{currentCustomer ? 'Send Custom Idea via WhatsApp' : 'Sign In / Up to Send Custom Quote'}</span>
               </button>
             </div>
           </form>
+          </div>
         )}
       </div>
     </section>
   );
 }
 
-function OrderTrackingView({ orders, whatsappDisplay, initialQuery = '' }) {
+const CUSTOM_QUOTE_STAGES = [
+  'New Enquiry',
+  'In Discussion',
+  'Quote Sent',
+  'Confirmed & Crafting',
+  'Completed'
+];
+
+function OrderTrackingView({ orders, customEnquiries = [], whatsappDisplay, initialQuery = '' }) {
   const [queryId, setQueryId] = useState(initialQuery || 'TMB-1042');
   useEffect(() => {
     if (initialQuery) setQueryId(initialQuery);
   }, [initialQuery]);
-  const foundOrder = orders.find(
-    (o) => o.id.toLowerCase() === queryId.trim().toLowerCase() || o.mobile.includes(queryId.trim())
-  );
+
+  const q = queryId.trim().toLowerCase();
+  const foundOrder = q
+    ? orders.find((o) => o.id?.toLowerCase() === q || (o.mobile && o.mobile.includes(queryId.trim())))
+    : null;
+  const foundQuote = !foundOrder && q
+    ? customEnquiries.find((e) => e.id?.toLowerCase() === q || (e.whatsapp && e.whatsapp.includes(queryId.trim())))
+    : null;
+
   const currentStageIdx = foundOrder ? ORDER_STAGES.indexOf(foundOrder.status) : -1;
+  const currentQuoteStageIdx = foundQuote ? CUSTOM_QUOTE_STAGES.indexOf(foundQuote.status) : -1;
 
   return (
     <div className="max-w-3xl mx-auto px-4 sm:px-6 py-12 sm:py-16 space-y-8">
       <div className="text-center space-y-2">
         <span className="text-xs uppercase tracking-[0.22em] text-[#C88F9B] font-semibold">Live Stitch Progress</span>
-        <h1 className="font-serif-editorial text-4xl sm:text-5xl font-semibold">Track Your Handmade Order</h1>
+        <h1 className="font-serif-editorial text-4xl sm:text-5xl font-semibold">Track Your Order or Custom Quote</h1>
         <p className="text-xs sm:text-sm text-[#463832]/75">
-          Enter your Order ID or mobile number to check live preparation & shipping updates.
+          Enter your Order ID (e.g. TMB-1042), Custom Quote ID (e.g. CST-209), or mobile number.
         </p>
       </div>
 
@@ -3922,7 +4028,7 @@ function OrderTrackingView({ orders, whatsappDisplay, initialQuery = '' }) {
         <input
           value={queryId}
           onChange={(e) => setQueryId(e.target.value)}
-          placeholder="Order ID e.g. TMB-1042"
+          placeholder="Order ID (TMB-...) or Quote ID (CST-...)"
           className="flex-1 px-5 py-3.5 rounded-full bg-white border border-[#E9DCCB] text-sm"
         />
       </div>
@@ -3957,9 +4063,45 @@ function OrderTrackingView({ orders, whatsappDisplay, initialQuery = '' }) {
             })}
           </div>
         </div>
+      ) : foundQuote ? (
+        <div className="bg-white rounded-[32px] border border-[#E9DCCB] p-6 sm:p-8 space-y-6 shadow-xs">
+          <div className="flex flex-wrap justify-between gap-2 pb-4 border-b border-[#E9DCCB]">
+            <div>
+              <span className="text-xs text-[#C88F9B] font-bold">CUSTOM QUOTE {foundQuote.id}</span>
+              <h3 className="font-serif-editorial text-2xl font-semibold">{foundQuote.productType}</h3>
+              <p className="text-xs text-[#463832]/70">
+                {foundQuote.customerName} • Colours: {foundQuote.colors || 'Open'}
+              </p>
+            </div>
+            <div className="text-right text-xs">
+              <p className="font-bold text-sm">{foundQuote.budget}</p>
+              <p className="text-[#463832]/70">Status: {foundQuote.status}</p>
+            </div>
+          </div>
+
+          <p className="text-xs sm:text-sm bg-[#FFF9F2] p-4 rounded-2xl border border-[#E9DCCB]">
+            {foundQuote.description}
+          </p>
+
+          <div className="space-y-3">
+            {CUSTOM_QUOTE_STAGES.map((stage, idx) => {
+              const done = currentQuoteStageIdx >= idx;
+              return (
+                <div key={stage} className="flex items-center gap-3">
+                  <div className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold ${done ? 'bg-[#463832] text-[#FFF9F2]' : 'bg-[#E9DCCB]/50 text-[#463832]/50'}`}>
+                    {done ? <Check className="w-4 h-4" /> : idx + 1}
+                  </div>
+                  <span className={`text-sm ${done ? 'font-semibold text-[#463832]' : 'text-[#463832]/50'}`}>
+                    {stage}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        </div>
       ) : (
         <div className="text-center p-8 bg-white rounded-3xl border border-[#E9DCCB] text-sm text-[#463832]/75">
-          No order matched “{queryId}”. Need help? Message Aastha at {whatsappDisplay}.
+          No order or custom quote matched “{queryId}”. Need help? Message Aastha at {whatsappDisplay}.
         </div>
       )}
     </div>
@@ -4293,49 +4435,64 @@ function CheckoutModal({
               </button>
             </div>
           </div>
+        ) : !currentCustomer ? (
+          <div className="py-6 text-center space-y-5">
+            <div className="w-14 h-14 rounded-full bg-[#F5DDE0] text-[#463832] mx-auto flex items-center justify-center">
+              <User className="w-6 h-6 text-[#C88F9B]" />
+            </div>
+            <div className="space-y-2 max-w-sm mx-auto">
+              <h4 className="font-serif-editorial text-2xl font-semibold">Sign In to Complete Order</h4>
+              <p className="text-xs sm:text-sm text-[#463832]/75">
+                Create a free account or sign in so your delivery address, WhatsApp order, and live tracking are saved to your profile.
+              </p>
+            </div>
+            <div className="flex flex-wrap justify-center gap-3">
+              <button
+                type="button"
+                onClick={() => onOpenAuthModal && onOpenAuthModal('login')}
+                className="px-6 py-3 rounded-full bg-[#463832] text-[#FFF9F2] text-xs font-semibold uppercase tracking-widest shadow-md"
+              >
+                Sign In
+              </button>
+              <button
+                type="button"
+                onClick={() => onOpenAuthModal && onOpenAuthModal('signup')}
+                className="px-6 py-3 rounded-full bg-[#F5DDE0] text-[#463832] text-xs font-semibold uppercase tracking-widest"
+              >
+                Create Account
+              </button>
+            </div>
+          </div>
         ) : (
           <form onSubmit={handleCheckout} className="space-y-3 text-xs sm:text-sm">
-            {currentCustomer ? (
-              <div className="p-3.5 rounded-2xl bg-[#F5DDE0]/40 border border-[#E9DCCB] space-y-2 text-xs">
-                <div className="flex items-center justify-between">
-                  <span className="font-semibold text-[#463832]">Signed in as {currentCustomer.name}</span>
-                  <span className="text-[11px] text-[#C88F9B] font-semibold">Order will save to your profile</span>
+            <div className="p-3.5 rounded-2xl bg-[#F5DDE0]/40 border border-[#E9DCCB] space-y-2 text-xs">
+              <div className="flex items-center justify-between">
+                <span className="font-semibold text-[#463832]">Signed in as {currentCustomer.name}</span>
+                <span className="text-[11px] text-[#C88F9B] font-semibold">Order will save to your profile</span>
+              </div>
+              {currentCustomer.addresses?.length > 0 && (
+                <div className="flex flex-wrap gap-1.5 pt-1">
+                  {currentCustomer.addresses.map((addr) => (
+                    <button
+                      key={addr.id}
+                      type="button"
+                      onClick={() => setForm((prev) => ({
+                        ...prev,
+                        customerName: addr.fullName || prev.customerName,
+                        mobile: addr.phone || prev.mobile,
+                        address: addr.address,
+                        city: addr.city,
+                        state: addr.state,
+                        pinCode: addr.pinCode
+                      }))}
+                      className="px-3 py-1 rounded-full bg-white border border-[#E9DCCB] hover:border-[#463832] text-[11px] font-semibold"
+                    >
+                      Use {addr.label} ({addr.city})
+                    </button>
+                  ))}
                 </div>
-                {currentCustomer.addresses?.length > 0 && (
-                  <div className="flex flex-wrap gap-1.5 pt-1">
-                    {currentCustomer.addresses.map((addr) => (
-                      <button
-                        key={addr.id}
-                        type="button"
-                        onClick={() => setForm((prev) => ({
-                          ...prev,
-                          customerName: addr.fullName || prev.customerName,
-                          mobile: addr.phone || prev.mobile,
-                          address: addr.address,
-                          city: addr.city,
-                          state: addr.state,
-                          pinCode: addr.pinCode
-                        }))}
-                        className="px-3 py-1 rounded-full bg-white border border-[#E9DCCB] hover:border-[#463832] text-[11px] font-semibold"
-                      >
-                        Use {addr.label} ({addr.city})
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-            ) : (
-              <div className="p-3.5 rounded-2xl bg-white border border-[#E9DCCB] flex flex-wrap items-center justify-between gap-2 text-xs">
-                <span className="text-[#463832]/80">Have an account? Sign in to auto-fill saved address &amp; save order.</span>
-                <button
-                  type="button"
-                  onClick={() => onOpenAuthModal && onOpenAuthModal('login')}
-                  className="px-3.5 py-1.5 rounded-full bg-[#463832] text-[#FFF9F2] text-[11px] font-semibold"
-                >
-                  Sign In / Sign Up
-                </button>
-              </div>
-            )}
+              )}
+            </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <input required placeholder="Full Name *" value={form.customerName} onChange={(e) => setForm({ ...form, customerName: e.target.value })} className="px-4 py-3 rounded-2xl bg-white border border-[#E9DCCB]" />
               <input required placeholder="Mobile / WhatsApp Number *" value={form.mobile} onChange={(e) => setForm({ ...form, mobile: e.target.value })} className="px-4 py-3 rounded-2xl bg-white border border-[#E9DCCB]" />

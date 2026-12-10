@@ -1,47 +1,49 @@
 {
   "rules": {
     "timbells_store": {
+      ".write": "auth != null && auth.token.email == 's.aastha64@gmail.com'",
       "products": {
-        ".read": true,
-        ".write": "auth != null && auth.token.email == 's.aastha64@gmail.com'"
+        ".read": true
       },
       "categories": {
-        ".read": true,
-        ".write": "auth != null && auth.token.email == 's.aastha64@gmail.com'"
+        ".read": true
       },
       "instagramPosts": {
-        ".read": true,
-        ".write": "auth != null && auth.token.email == 's.aastha64@gmail.com'"
+        ".read": true
       },
       "publishedConfig": {
-        ".read": true,
-        ".write": "auth != null && auth.token.email == 's.aastha64@gmail.com'"
+        ".read": true
+      },
+      "updatedAt": {
+        ".read": true
       },
       "reviews": {
         ".read": true,
         "$reviewId": {
-          ".write": "!data.exists() || (auth != null && auth.token.email == 's.aastha64@gmail.com')"
+          ".write": "!data.exists()"
         }
       },
       "customEnquiries": {
-        ".read": "auth != null && auth.token.email == 's.aastha64@gmail.com'",
+        ".read": "auth != null && (auth.token.email == 's.aastha64@gmail.com' || (query.orderByChild == 'customerUid' && query.equalTo == auth.uid))",
+        ".indexOn": ["customerUid"],
         "$enquiryId": {
-          ".write": "!data.exists() || (auth != null && auth.token.email == 's.aastha64@gmail.com')"
+          ".read": "auth != null && (data.child('customerUid').val() == auth.uid || auth.token.email == 's.aastha64@gmail.com')",
+          ".write": "!data.exists()"
         }
       },
       "orders": {
-        ".read": "auth != null && auth.token.email == 's.aastha64@gmail.com'",
+        ".read": "auth != null && (auth.token.email == 's.aastha64@gmail.com' || (query.orderByChild == 'customerUid' && query.equalTo == auth.uid))",
         ".indexOn": ["customerUid"],
         "$orderId": {
           ".read": "auth != null && (data.child('customerUid').val() == auth.uid || auth.token.email == 's.aastha64@gmail.com')",
-          ".write": "!data.exists() || (auth != null && auth.token.email == 's.aastha64@gmail.com')"
+          ".write": "!data.exists()"
         }
       },
       "customers": {
         ".read": "auth != null && auth.token.email == 's.aastha64@gmail.com'",
         "$uid": {
-          ".read": "auth != null && (auth.uid == $uid || auth.token.email == 's.aastha64@gmail.com')",
-          ".write": "auth != null && (auth.uid == $uid || auth.token.email == 's.aastha64@gmail.com')"
+          ".read": "auth != null && auth.uid == $uid",
+          ".write": "auth != null && auth.uid == $uid"
         }
       }
     }

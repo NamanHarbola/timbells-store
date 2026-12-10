@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import {
-  User, MapPin, ShoppingBag, LogOut, Plus, Trash2, Edit3, X, Package
+  User, MapPin, ShoppingBag, LogOut, Plus, Trash2, Edit3, X, Package, Sparkles
 } from 'lucide-react';
 import {
   isFirebaseAuthConfigured,
@@ -317,6 +317,7 @@ export function CustomerAuthModal({
 export function CustomerAccountView({
   currentCustomer,
   orders = [],
+  customEnquiries = [],
   onOpenAuthModal,
   onUpdateCustomer,
   onLogout,
@@ -401,6 +402,15 @@ export function CustomerAccountView({
     if (o.email && currentCustomer.email && o.email.toLowerCase() === currentCustomer.email.toLowerCase()) return true;
     const orderDigits = (o.mobile || '').replace(/\D/g, '').slice(-10);
     if (custPhoneDigits.length >= 10 && orderDigits === custPhoneDigits) return true;
+    return false;
+  });
+
+  const myEnquiries = customEnquiries.filter((e) => {
+    if (e.customerUid && currentCustomer.uid && e.customerUid === currentCustomer.uid) return true;
+    if (e.customerId && e.customerId === currentCustomer.id) return true;
+    if (e.email && currentCustomer.email && e.email.toLowerCase() === currentCustomer.email.toLowerCase()) return true;
+    const enqDigits = (e.whatsapp || '').replace(/\D/g, '').slice(-10);
+    if (custPhoneDigits.length >= 10 && enqDigits === custPhoneDigits) return true;
     return false;
   });
 
@@ -513,6 +523,7 @@ export function CustomerAccountView({
       <div className="flex flex-wrap gap-2">
         {[
           { id: 'orders', label: `My Orders (${myOrders.length})`, icon: Package },
+          { id: 'quotes', label: `Custom Quotes (${myEnquiries.length})`, icon: Sparkles },
           { id: 'addresses', label: `Saved Addresses (${addresses.length})`, icon: MapPin },
           { id: 'profile', label: 'Profile & Password', icon: User }
         ].map((tab) => {
@@ -586,6 +597,61 @@ export function CustomerAccountView({
                     className="px-4 py-2 rounded-full border border-[#463832] font-semibold hover:bg-[#463832] hover:text-[#FFF9F2] transition"
                   >
                     Live Stitch Progress
+                  </button>
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+      )}
+
+      {activeTab === 'quotes' && (
+        <div className="space-y-4">
+          {myEnquiries.length === 0 ? (
+            <div className="bg-white rounded-3xl border border-[#E9DCCB] p-10 text-center space-y-4">
+              <Sparkles className="w-10 h-10 text-[#C88F9B] mx-auto" />
+              <h3 className="font-serif-editorial text-2xl font-semibold">No custom quotes yet</h3>
+              <p className="text-xs text-[#463832]/75">
+                Any custom crochet ideas you send via WhatsApp will appear here with live studio status updates.
+              </p>
+              <button
+                onClick={() => onNavigate('custom')}
+                className="px-6 py-3 rounded-full bg-[#463832] text-[#FFF9F2] text-xs font-semibold uppercase tracking-widest"
+              >
+                Request Custom Piece
+              </button>
+            </div>
+          ) : (
+            myEnquiries.map((enq) => (
+              <div key={enq.id} className="bg-white rounded-3xl border border-[#E9DCCB] p-5 sm:p-6 space-y-3 shadow-xs">
+                <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[#E9DCCB]">
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <span className="font-bold text-sm">{enq.id}</span>
+                      <span className="px-2.5 py-0.5 rounded-full bg-[#F5DDE0] text-[#463832] text-[11px] font-semibold">
+                        {enq.status || 'New Enquiry'}
+                      </span>
+                    </div>
+                    <h3 className="font-serif-editorial text-xl font-semibold mt-1">{enq.productType}</h3>
+                    <p className="text-xs text-[#463832]/65">Submitted on {enq.date}</p>
+                  </div>
+                  <div className="text-right text-xs">
+                    <p className="font-semibold">{enq.budget}</p>
+                    <p className="text-[#463832]/70">Qty: {enq.quantity || '1'}</p>
+                  </div>
+                </div>
+                <p className="text-xs sm:text-sm text-[#463832]/85 bg-[#FFF9F2] p-3.5 rounded-2xl border border-[#E9DCCB]">
+                  {enq.description}
+                </p>
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs">
+                  <span className="text-[#463832]/70">
+                    Colours: {enq.colors || 'Open to suggestions'}{enq.deliveryDate ? ` • Needed by ${enq.deliveryDate}` : ''}
+                  </span>
+                  <button
+                    onClick={() => onTrackOrder(enq.id)}
+                    className="px-4 py-2 rounded-full border border-[#463832] font-semibold hover:bg-[#463832] hover:text-[#FFF9F2] transition"
+                  >
+                    Track Quote Status
                   </button>
                 </div>
               </div>
