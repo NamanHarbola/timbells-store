@@ -873,7 +873,7 @@ const INITIAL_SITE_CONFIG = {
   seoDefaultTitle: 'Timbells by Aastha Sharma | Handmade Crochet Gifts & Accessories',
   seoDefaultDescription: 'Shop handmade crochet bouquets, keychains, bag charms, mufflers & custom crochet gifts crafted with love by Aastha Sharma.',
 
-  firebaseDatabaseUrl: '',
+  firebaseDatabaseUrl: 'https://timbells-store-default-rtdb.asia-southeast1.firebasedatabase.app/',
   autoCloudSync: true
 };
 
