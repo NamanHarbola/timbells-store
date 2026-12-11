@@ -1643,13 +1643,7 @@ export default function App() {
     return () => clearInterval(interval);
   }, [publishedConfig.announcements]);
 
-  const [shopSearch, setShopSearch] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('All');
-  const [selectedColor, setSelectedColor] = useState('All');
-  const [maxPriceFilter, setMaxPriceFilter] = useState(3000);
-  const [onlyInStock, setOnlyInStock] = useState(false);
-  const [onlyCustomisable, setOnlyCustomisable] = useState(false);
-  const [sortBy, setSortBy] = useState('featured');
 
   const [isAdminAuthenticated, setIsAdminAuthenticated] = useState(() => {
     try { return sessionStorage.getItem('timbells_admin_auth') === 'true'; } catch { return false; }
@@ -1882,29 +1876,9 @@ export default function App() {
 
   const filteredProducts = useMemo(() => {
     return publicProducts
-      .filter((p) => {
-        if (selectedCategory !== 'All' && p.category !== selectedCategory) return false;
-        if (selectedColor !== 'All' && !p.colors?.includes(selectedColor)) return false;
-        if (p.price > maxPriceFilter) return false;
-        if (onlyInStock && p.stock <= 0) return false;
-        if (onlyCustomisable && !p.customisable) return false;
-        if (shopSearch.trim()) {
-          const q = shopSearch.toLowerCase();
-          if (
-            !p.name.toLowerCase().includes(q) &&
-            !p.category.toLowerCase().includes(q) &&
-            !p.description.toLowerCase().includes(q)
-          ) return false;
-        }
-        return true;
-      })
-      .sort((a, b) => {
-        if (sortBy === 'price-asc') return a.price - b.price;
-        if (sortBy === 'price-desc') return b.price - a.price;
-        if (sortBy === 'newest') return b.id.localeCompare(a.id);
-        return (b.featured ? 1 : 0) - (a.featured ? 1 : 0);
-      });
-  }, [publicProducts, selectedCategory, selectedColor, maxPriceFilter, onlyInStock, onlyCustomisable, shopSearch, sortBy]);
+      .filter((p) => selectedCategory === 'All' || p.category === selectedCategory)
+      .sort((a, b) => (b.featured ? 1 : 0) - (a.featured ? 1 : 0));
+  }, [publicProducts, selectedCategory]);
 
   useEffect(() => {
     document.title = publishedConfig.seoDefaultTitle || 'Timbells by Aastha Sharma | Handmade Crochet Gifts & Accessories';
@@ -2164,18 +2138,6 @@ export default function App() {
             allCount={publicProducts.length}
             selectedCategory={selectedCategory}
             setSelectedCategory={setSelectedCategory}
-            selectedColor={selectedColor}
-            setSelectedColor={setSelectedColor}
-            maxPriceFilter={maxPriceFilter}
-            setMaxPriceFilter={setMaxPriceFilter}
-            onlyInStock={onlyInStock}
-            setOnlyInStock={setOnlyInStock}
-            onlyCustomisable={onlyCustomisable}
-            setOnlyCustomisable={setOnlyCustomisable}
-            sortBy={sortBy}
-            setSortBy={setSortBy}
-            shopSearch={shopSearch}
-            setShopSearch={setShopSearch}
             wishlist={wishlist}
             onToggleWishlist={toggleWishlist}
             onAddToCart={addToCart}
@@ -3226,18 +3188,6 @@ function ShopView({
   allCount,
   selectedCategory,
   setSelectedCategory,
-  selectedColor,
-  setSelectedColor,
-  maxPriceFilter,
-  setMaxPriceFilter,
-  onlyInStock,
-  setOnlyInStock,
-  onlyCustomisable,
-  setOnlyCustomisable,
-  sortBy,
-  setSortBy,
-  shopSearch,
-  setShopSearch,
   wishlist,
   onToggleWishlist,
   onAddToCart,
@@ -3245,21 +3195,21 @@ function ShopView({
   onOpenProduct
 }) {
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10 sm:py-14">
-      <div className="text-center max-w-2xl mx-auto mb-10">
-        <span className="text-xs uppercase tracking-[0.22em] text-[#C88F9B] font-semibold">Handmade Catalogue</span>
-        <h1 className="font-serif-editorial text-4xl sm:text-5xl font-semibold mt-2 text-[#463832]">
+    <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-6 sm:py-12">
+      <div className="text-center max-w-2xl mx-auto mb-5 sm:mb-8">
+        <span className="text-[11px] sm:text-xs uppercase tracking-[0.22em] text-[#C88F9B] font-semibold">Handmade Catalogue</span>
+        <h1 className="font-serif-editorial text-3xl sm:text-5xl font-semibold mt-1.5 sm:mt-2 text-[#463832]">
           {selectedCategory === 'All' ? 'All Handmade Creations' : selectedCategory}
         </h1>
-        <p className="text-xs sm:text-sm text-[#463832]/75 mt-2">
+        <p className="text-xs sm:text-sm text-[#463832]/75 mt-1 sm:mt-2">
           Showing {products.length} of {allCount} handcrafted designs
         </p>
       </div>
 
-      <div className="flex items-center gap-2 overflow-x-auto pb-3 mb-6">
+      <div className="flex flex-wrap items-center justify-center gap-1.5 sm:gap-2 mb-5 sm:mb-8">
         <button
           onClick={() => setSelectedCategory('All')}
-          className={`px-4 py-2 rounded-full text-xs font-semibold whitespace-nowrap transition ${
+          className={`px-3 py-1.5 sm:px-4 sm:py-2 rounded-full text-[11px] sm:text-xs font-semibold transition ${
             selectedCategory === 'All'
               ? 'bg-[#463832] text-[#FFF9F2]'
               : 'bg-white border border-[#E9DCCB] text-[#463832] hover:border-[#C88F9B]'
@@ -3271,7 +3221,7 @@ function ShopView({
           <button
             key={cat.id}
             onClick={() => setSelectedCategory(cat.id)}
-            className={`px-4 py-2 rounded-full text-xs font-semibold whitespace-nowrap transition ${
+            className={`px-3 py-1.5 sm:px-4 sm:py-2 rounded-full text-[11px] sm:text-xs font-semibold transition ${
               selectedCategory === cat.id
                 ? 'bg-[#463832] text-[#FFF9F2]'
                 : 'bg-white border border-[#E9DCCB] text-[#463832] hover:border-[#C88F9B]'
@@ -3282,92 +3232,23 @@ function ShopView({
         ))}
       </div>
 
-      <div className="bg-white/85 rounded-3xl border border-[#E9DCCB] p-4 mb-8 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-center text-xs">
-        <div className="relative">
-          <Search className="w-4 h-4 text-[#C88F9B] absolute left-3.5 top-1/2 -translate-y-1/2" />
-          <input
-            type="text"
-            value={shopSearch}
-            onChange={(e) => setShopSearch(e.target.value)}
-            placeholder="Search flowers, bags, charms..."
-            className="w-full pl-9 pr-3 py-2.5 rounded-full bg-[#FFF9F2] border border-[#E9DCCB] focus:outline-none focus:border-[#C88F9B]"
-          />
-        </div>
-
-        <select
-          value={selectedColor}
-          onChange={(e) => setSelectedColor(e.target.value)}
-          className="px-4 py-2.5 rounded-full bg-[#FFF9F2] border border-[#E9DCCB] font-medium"
-        >
-          <option value="All">All Yarn Colours</option>
-          {Object.keys(COLOR_SWATCHES).map((c) => (
-            <option key={c} value={c}>{c}</option>
-          ))}
-        </select>
-
-        <div className="px-3">
-          <div className="flex justify-between font-semibold mb-1">
-            <span>Max Price</span>
-            <span className="text-[#C88F9B]">{formatINR(maxPriceFilter)}</span>
-          </div>
-          <input
-            type="range"
-            min="250"
-            max="3000"
-            step="50"
-            value={maxPriceFilter}
-            onChange={(e) => setMaxPriceFilter(Number(e.target.value))}
-            className="w-full accent-[#C88F9B]"
-          />
-        </div>
-
-        <div className="flex flex-wrap gap-3 px-2">
-          <label className="flex items-center gap-1.5 font-medium cursor-pointer">
-            <input type="checkbox" checked={onlyInStock} onChange={(e) => setOnlyInStock(e.target.checked)} className="accent-[#C88F9B]" />
-            <span>In Stock</span>
-          </label>
-          <label className="flex items-center gap-1.5 font-medium cursor-pointer">
-            <input type="checkbox" checked={onlyCustomisable} onChange={(e) => setOnlyCustomisable(e.target.checked)} className="accent-[#C88F9B]" />
-            <span>Customisable</span>
-          </label>
-        </div>
-
-        <select
-          value={sortBy}
-          onChange={(e) => setSortBy(e.target.value)}
-          className="px-4 py-2.5 rounded-full bg-[#FFF9F2] border border-[#E9DCCB] font-medium"
-        >
-          <option value="featured">Sort: Featured</option>
-          <option value="newest">Sort: Newest Arrivals</option>
-          <option value="price-asc">Price: Low to High</option>
-          <option value="price-desc">Price: High to Low</option>
-        </select>
-      </div>
-
       {products.length === 0 ? (
-        <div className="bg-white rounded-3xl border border-[#E9DCCB] p-12 text-center space-y-4">
-          <CrochetFlowerAccent size={40} className="mx-auto" />
-          <h3 className="font-serif-editorial text-2xl font-semibold">No creations matched those filters</h3>
+        <div className="bg-white rounded-3xl border border-[#E9DCCB] p-8 sm:p-12 text-center space-y-3 sm:space-y-4">
+          <CrochetFlowerAccent size={36} className="mx-auto" />
+          <h3 className="font-serif-editorial text-xl sm:text-2xl font-semibold">No creations in this category yet</h3>
           <p className="text-xs sm:text-sm text-[#463832]/75 max-w-md mx-auto">
-            Try resetting your colour or price filters, or request a custom handmade piece tailored to your exact idea.
+            Explore all handmade designs or request a custom piece tailored to your exact idea.
           </p>
           <button
             type="button"
-            onClick={() => {
-              setSelectedCategory('All');
-              setSelectedColor('All');
-              setMaxPriceFilter(3000);
-              setOnlyInStock(false);
-              setOnlyCustomisable(false);
-              setShopSearch('');
-            }}
-            className="px-6 py-3 rounded-full bg-[#463832] text-[#FFF9F2] text-xs font-semibold uppercase tracking-widest"
+            onClick={() => setSelectedCategory('All')}
+            className="px-6 py-2.5 sm:py-3 rounded-full bg-[#463832] text-[#FFF9F2] text-xs font-semibold uppercase tracking-widest"
           >
-            Reset Filters
+            View All Creations
           </button>
         </div>
       ) : (
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-6">
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-6">
           {products.map((product) => (
             <ProductCard
               key={product.id}
